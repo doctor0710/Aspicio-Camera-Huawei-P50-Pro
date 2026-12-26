@@ -465,7 +465,7 @@ class GestureAnalyzer(
     private fun searchFaces(raw: Bitmap, rotation: Int, region: RectF, maxSide: Int): List<RectF> {
         val (crop, area) = cropUpright(raw, rotation, region, maxSide) ?: return emptyList()
         try {
-            return FaceLocator.findFaces(crop, maxSide, FaceLocator.LIVE_CONFIDENCE).map { area.subRect(it) }
+            return FaceLocator.findFaces(crop, maxSide).map { area.subRect(it) }
         } finally {
             if (crop !== raw) crop.recycle()
         }

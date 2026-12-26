@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- White face boxes no longer appear on doorways, lamps and other things that aren't faces. The camera's own face detection reports those, so a face now has to be confirmed twice by a second detector before it is marked, and that detector no longer marks faces on its own when the camera sees none. The palm timer ignores the false ones too.
+- White face boxes no longer appear on doorways, lamps, steering wheels and other things that aren't faces. The camera's own face detection reports those, so a face now has to be confirmed by a small face detection network (YuNet, on the device) before it is marked. The palm timer and Portrait use it too, instead of Android's old detector.
 
 ## [1.5.0] - 2026-12-24
 

@@ -104,7 +104,8 @@ fun PortraitFaceOverlay(
     val tracker = rememberBoxTrackerState(factory = { TrackedBox(holdNs = PORTRAIT_FACE_HOLD_NS) })
     val picker = remember { FaceSourcePicker() }
     // Only faces the analyzer has seen too: the camera alone also reports lamps and doorways.
-    val confirmation = remember { FaceConfirmation() }
+    // Twice, because the analyzer takes a steering wheel for a face in a single frame now and then.
+    val confirmation = remember { FaceConfirmation(hits = 2) }
     // Updated only when it changes, so the camera's 30 results a second don't recompose this.
     var sensorHasFaces by remember { mutableStateOf(false) }
 
@@ -144,8 +145,12 @@ fun PortraitFaceOverlay(
                 // Mirroring (front camera) can swap the corners.
                 floatArrayOf(minOf(pts[0], pts[2]) / w, minOf(pts[1], pts[3]) / h, maxOf(pts[0], pts[2]) / w, maxOf(pts[1], pts[3]) / h)
             }
-            confirmation.confirm(boxes.map { NormRect(it[0], it[1], it[2], it[3]) }, time)
-            if (picker.onAnalyzer(f.faces.isNotEmpty(), time)) tracker.submit(boxes, time)
+            val found = boxes.map { NormRect(it[0], it[1], it[2], it[3]) }
+            confirmation.confirm(found, time)
+            val seen = confirmation.filter(found, time)
+            if (picker.onAnalyzer(seen.isNotEmpty(), time)) {
+                tracker.submit(seen.map { floatArrayOf(it.left, it.top, it.right, it.bottom) }, time)
+            }
         }
     }
 

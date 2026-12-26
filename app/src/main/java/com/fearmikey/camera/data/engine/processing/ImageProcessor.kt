@@ -66,6 +66,7 @@ class ImageProcessor(
 ) {
 
     init {
+        FaceLocator.useModel { readAssetDirect(context, FaceLocator.MODEL_ASSET) }
         loadShaders()
     }
 

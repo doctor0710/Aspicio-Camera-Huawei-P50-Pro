@@ -38,6 +38,10 @@ class GestureAnalyzerFaceTimingTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    init {
+        FaceLocator.useModel { asset(FaceLocator.MODEL_ASSET) }
+    }
+
     private fun asset(path: String): ByteBuffer {
         val bytes = context.assets.open(path).use { it.readBytes() }
         return ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes).also { it.rewind() }
@@ -196,7 +200,7 @@ class GestureAnalyzerFaceTimingTest {
         Log.i(TAG, "PalmFaceTiming: camera faces confirmed $found of ${pictures.size}, wrongly $wrong; without the camera $alone")
         assertEquals(0, wrong)
         assertTrue("$found of ${pictures.size}", found >= pictures.size * 0.8)
-        assertTrue("without the camera: $alone of ${pictures.size}", alone >= pictures.size * 0.7)
+        assertTrue("without the camera: $alone of ${pictures.size}", alone >= pictures.size * 0.8)
     }
 
     /**

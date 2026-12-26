@@ -5,11 +5,10 @@ import kotlin.math.abs
 /**
  * Lets the camera's faces through only once a second detector has seen a face there too. A Pixel's own face
  * detection reports a dark doorway, a lamp or nothing at all in a black room as faces for seconds on end, so
- * waiting doesn't tell them apart; FaceLocator rejected all of those and accepts most real faces.
+ * waiting doesn't tell them apart; FaceLocator does.
  *
- * A confirmed face stays confirmed while the camera follows it: FaceLocator needs both eyes, and a face that
- * turns aside is still one. FaceLocator has chance hits of its own on textures, so [hits] of them, from
- * different frames, are needed. All boxes in one normalized frame. One thread. Unit-tested.
+ * A confirmed face stays confirmed while the camera follows it, also turned aside. FaceLocator can be wrong
+ * once, so [hits] finds, from different frames, are needed. All boxes in one normalized frame. One thread. Unit-tested.
  */
 class FaceConfirmation(private val keepNs: Long = KEEP_NS, private val hits: Int = 1) {
     private class Seen(var box: NormRect, var timeNs: Long)
