@@ -5,6 +5,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.view.TransformExperimental
 import androidx.camera.view.transform.ImageProxyTransformFactory
 import androidx.camera.view.transform.OutputTransform
+import com.fearmikey.camera.domain.model.BarcodeAgreement
 import com.fearmikey.camera.domain.model.ScannedCode
 
 /**
@@ -38,6 +39,7 @@ class CodeScanFrame(
 class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) {
     private class Tracked(var code: ScannedCode, var lastSeen: Long)
 
+    private val agreement = BarcodeAgreement()
     private val recent = LinkedHashMap<String, Tracked>()
     private var frameCounter = 0
     private var hadCodesInView = false
@@ -60,7 +62,7 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) {
             return
         }
         val found = try {
-            CodeDecoder.decode(bitmap)
+            agreement.filter(CodeDecoder.decode(bitmap), now)
         } finally {
             bitmap.recycle()
         }

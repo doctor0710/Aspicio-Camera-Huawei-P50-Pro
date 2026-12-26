@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The scanner no longer suggests barcodes that aren't there, read once from a texture such as a steering wheel's grip. A product barcode now has to be read twice.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added
