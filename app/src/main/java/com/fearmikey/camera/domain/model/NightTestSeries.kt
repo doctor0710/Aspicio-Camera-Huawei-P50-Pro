@@ -10,11 +10,15 @@ import kotlin.math.abs
  */
 object NightTestSeries {
 
-    enum class Kind { FOCUS, AUTOFOCUS, PROCESSING, SHORT }
+    /** [CONTINUOUS]: the autofocus of the viewfinder, once it says it is in focus. [AUTOFOCUS]: one search from far off. */
+    enum class Kind { FOCUS, CONTINUOUS, AUTOFOCUS, PROCESSING, SHORT;
+
+        val searches: Boolean get() = this == CONTINUOUS || this == AUTOFOCUS
+    }
 
     /**
      * One picture. [focus] in diopters, null when the lens can't be set (or finds its own position:
-     * [Kind.AUTOFOCUS]). [noiseReduction] and [edge] are the camera's mode numbers.
+     * [Kind.searches]). [noiseReduction] and [edge] are the camera's mode numbers.
      */
     data class Step(val kind: Kind, val label: String, val focus: Float?, val noiseReduction: Int, val edge: Int)
 
@@ -50,10 +54,13 @@ object NightTestSeries {
      * The available modes are the camera's lists.
      */
     fun steps(
-        chosen: Float?, step: Float, nearest: Float, autofocus: Boolean,
-        photoNoiseReduction: Int, noiseReductions: List<Int>, edges: List<Int>,
+        chosen: Float?, step: Float, nearest: Float, autofocus: Boolean, continuous: Boolean,
+        photoNoiseReduction: Int, noiseReductions: List<Int>,
     ): List<Step> = buildList {
         val focus = chosen?.takeIf { nearest > 0f }?.coerceIn(0f, nearest)
+        // First, from the photo's position: is autofocus itself sharper than the distance it reports? A telephoto
+        // can reach past the end of that scale (0 = infinity), where no distance can send it.
+        if (continuous && nearest > 0f) add(Step(Kind.CONTINUOUS, "continuous_autofocus", null, photoNoiseReduction, EDGE_OFF))
         if (focus != null) {
             for (p in positions(focus, step, nearest)) add(Step(Kind.FOCUS, "focus", p, photoNoiseReduction, EDGE_OFF))
         }
@@ -62,7 +69,6 @@ object NightTestSeries {
         for ((mode, name) in NOISE_REDUCTIONS) {
             if (mode in noiseReductions || mode == photoNoiseReduction) add(Step(Kind.PROCESSING, "noise_reduction_$name", focus, mode, EDGE_OFF))
         }
-        if (EDGE_FAST in edges) add(Step(Kind.PROCESSING, "edge_fast", focus, photoNoiseReduction, EDGE_FAST))
         add(Step(Kind.SHORT, "short_exposure", focus, photoNoiseReduction, EDGE_OFF))
     }
 
@@ -131,8 +137,7 @@ object NightTestSeries {
 
     // CameraMetadata.EDGE_MODE_* and NOISE_REDUCTION_MODE_*
     const val EDGE_OFF = 0
-    const val EDGE_FAST = 1
-    private val NOISE_REDUCTIONS = listOf(0 to "off", 3 to "minimal", 1 to "fast", 2 to "high_quality")
+    private val NOISE_REDUCTIONS = listOf(0 to "off", 3 to "minimal", 1 to "fast")
 }
 
 /**

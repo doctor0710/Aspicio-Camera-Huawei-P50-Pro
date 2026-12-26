@@ -111,13 +111,14 @@ internal class NightTestSeriesCapture(
         val step = steps[index]
         val tookMs = SystemClock.elapsedRealtime() - stepStartMs
         val moving = result[CaptureResult.LENS_STATE]?.let { it == CaptureResult.LENS_STATE_MOVING }
-        val there = if (step.kind == NightTestSeries.Kind.AUTOFOCUS) {
+        val there = if (step.kind.searches) {
             val af = result[CaptureResult.CONTROL_AF_STATE]
-            moving != true && (af == null || af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED || af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED)
+            moving != true && (af == null || af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED || af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED ||
+                (step.kind == NightTestSeries.Kind.CONTINUOUS && af == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED))
         } else {
             NightTestSeries.arrived(step.focus, result[CaptureResult.LENS_FOCUS_DISTANCE], moving, focusStep)
         }
-        if (!there && tookMs < if (step.kind == NightTestSeries.Kind.AUTOFOCUS) SEARCH_MS else ARRIVE_MS) {
+        if (!there && tookMs < if (step.kind.searches) SEARCH_MS else ARRIVE_MS) {
             return shoot(2, search = false)
         }
         data.seriesPicture(index, step, image, result, there, tookMs)

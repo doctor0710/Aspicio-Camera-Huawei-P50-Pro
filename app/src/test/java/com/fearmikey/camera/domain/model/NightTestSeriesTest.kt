@@ -35,16 +35,16 @@ class NightTestSeriesTest {
 
     @Test
     fun series_changesOneThingAtATime() {
-        val steps = NightTestSeries.steps(0.125f, teleStep, 2f, autofocus = true, photoNoiseReduction = 1, noiseReductions = listOf(0, 1, 2), edges = listOf(0, 1, 2))
+        val steps = NightTestSeries.steps(0.125f, teleStep, 2f, autofocus = true, continuous = true, photoNoiseReduction = 1, noiseReductions = listOf(0, 1, 2))
         assertEquals(
-            List(7) { "focus" } + listOf("autofocus", "noise_reduction_off", "noise_reduction_fast", "noise_reduction_high_quality", "edge_fast", "short_exposure"),
+            listOf("continuous_autofocus") + List(7) { "focus" } + listOf("autofocus", "noise_reduction_off", "noise_reduction_fast", "short_exposure"),
             steps.map { it.label },
         )
         for (s in steps.filter { it.kind == NightTestSeries.Kind.PROCESSING || it.kind == NightTestSeries.Kind.SHORT }) assertEquals(0.125f, s.focus)
-        assertNull(steps.single { it.kind == NightTestSeries.Kind.AUTOFOCUS }.focus)
-        assertEquals(listOf("edge_fast"), steps.filter { it.edge != 0 }.map { it.label })
+        assertTrue(steps.filter { it.kind.searches }.let { s -> s.size == 2 && s.all { it.focus == null } })
+        assertTrue(steps.all { it.edge == 0 })
         // A fixed lens still answers what the noise reduction does.
-        val fixed = NightTestSeries.steps(0f, 1f, 0f, autofocus = true, photoNoiseReduction = 1, noiseReductions = listOf(1), edges = emptyList())
+        val fixed = NightTestSeries.steps(0f, 1f, 0f, autofocus = true, continuous = true, photoNoiseReduction = 1, noiseReductions = listOf(1))
         assertEquals(listOf("noise_reduction_fast", "short_exposure"), fixed.map { it.label })
         assertTrue(fixed.all { it.focus == null })
     }

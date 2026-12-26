@@ -1781,16 +1781,18 @@ class Camera2Provider(
     private fun nightTestSteps(chars: CameraCharacteristics, meter: Meter, step: Float): List<NightTestSeries.Step> = NightTestSeries.steps(
         chosen = meter.focusDistance, step = step, nearest = chars[CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE] ?: 0f,
         autofocus = chars[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]?.contains(CameraMetadata.CONTROL_AF_MODE_AUTO) == true,
+        continuous = chars[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true,
         photoNoiseReduction = stackNoiseReduction(chars),
         noiseReductions = chars[CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES]?.toList().orEmpty(),
-        edges = chars[CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES]?.toList().orEmpty(),
     )
 
     private fun applyTestStep(builder: CaptureRequest.Builder, step: NightTestSeries.Step, search: Boolean) {
         builder[CaptureRequest.NOISE_REDUCTION_MODE] = step.noiseReduction
         builder[CaptureRequest.EDGE_MODE] = step.edge
         builder[CaptureRequest.CONTROL_AF_TRIGGER] = CaptureRequest.CONTROL_AF_TRIGGER_IDLE
-        if (step.kind == NightTestSeries.Kind.AUTOFOCUS) {
+        if (step.kind == NightTestSeries.Kind.CONTINUOUS) {
+            builder[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+        } else if (step.kind == NightTestSeries.Kind.AUTOFOCUS) {
             builder[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_AUTO
             if (search) builder[CaptureRequest.CONTROL_AF_TRIGGER] = CaptureRequest.CONTROL_AF_TRIGGER_START
         } else {
