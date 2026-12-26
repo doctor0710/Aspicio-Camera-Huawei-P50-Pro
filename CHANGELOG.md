@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Night zoomed in: the white balance is no longer kept from the first moments after the phone changes lenses.
 - Night photos are as bright as Pixel Camera's of the same scene, at every zoom: less washed out at 1x in lit rooms, and brighter zoomed in. The exposure slider now works on top of that.
 - Night: black stays black instead of gray in brighter rooms.
+- Night outdoors at dusk: bright parts such as a white house are no longer too dark and shadows stay deep.
 - Night zoomed in past a telephoto (5x and up on most phones): the photo is taken with the same lens the viewfinder shows. In the dark the phone uses its main camera there, but the photo switched to the telephoto with the main camera's colors and focus, and came out orange and blurry.
 - Night photos of dim rooms are no longer hazy: they keep deep shadows and firm contrast instead of being lifted to a pale gray, and plain walls come out smooth instead of blotchy.
 

@@ -42,6 +42,9 @@ constexpr double kNightExposedMaxBlack = 0.0125;  // most of the black point suc
 // bright part of the picture (90th percentile) is near this level whatever the scene, and the brightest unclipped
 // things stay below the second. Frames brighter than that are darkened.
 constexpr double kNightBrightLevel = 151.0;
+// A well exposed scene with deep contrast (a white house before dark trees at dusk) is brighter there by this much:
+// 176 and 197 in Pixel Camera's photos.
+constexpr double kNightContrastyLevel = 35.0;
 constexpr double kNightPeakLevel = 220.0;
 constexpr double kNightMinGain = 0.25;
 constexpr double kNightMaxGain = 32.0;     // brightening cap (5 EV), incl. the capture plan's shortfall
@@ -368,9 +371,11 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     };
     const double exposed = rampOf(kNightExposedFrom, kNightExposedFull);
     const double flat = 1.0 - smoothstepf(static_cast<float>(kNightFlatFull), static_cast<float>(kNightFlatNone), static_cast<float>(highStops));
-    const double leastLook = exposed * flat * (1.0 - rampOf(kNightLookFull, kNightLookNone));
+    // Deep contrast keeps its shadows dark, as Pixel Camera does, also when nothing is brightened.
+    const double contrasty = exposed * (1.0 - flat);
+    const double leastLook = std::max(exposed * flat * (1.0 - rampOf(kNightLookFull, kNightLookNone)), 0.5 * contrasty);
     // Black is as gray in a brighter frame, only contrast isn't needed there.
-    const double leastBlack = exposed * flat;
+    const double leastBlack = exposed * (0.5 + 0.5 * flat);
     const double need = std::clamp(std::log2(kNightKey / rawLogAvg) / kNightFullLookStops, 0.0, 1.0);
     double black[3];
     for (int k = 0; k < 3; ++k) {
@@ -416,7 +421,7 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
         return std::exp2(lo);
     };
     const double keyGain = kNightKey / std::max(logAvg, 1e-4) * std::exp2(3.0 * exposed);
-    const double measured = std::min({keyGain, gainFor(high, kNightBrightLevel), peak > 0.0 ? gainFor(peak, kNightPeakLevel) : kNightMaxGain});
+    const double measured = std::min({keyGain, gainFor(high, kNightBrightLevel + kNightContrastyLevel * contrasty), peak > 0.0 ? gainFor(peak, kNightPeakLevel) : kNightMaxGain});
     const double autoGain = measured * std::max(bias, 1.0);
     // A darker correction comes after the shoulder, which keeps white white and would undo it.
     const float dimmed = static_cast<float>(std::min(bias, 1.0));

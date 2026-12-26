@@ -281,6 +281,22 @@ void checkBlackFrame() {
     }
 }
 
+// A white house before dark trees at dusk: the house gets brighter than a room's wall, the trees stay dark.
+void checkContrasty() {
+    constexpr int kFrames = 8;
+    cv::Mat scene(kDarkH, kDarkW, CV_8UC3, cv::Scalar::all(36)), sum, out;
+    const cv::Rect house(kDarkW * 6 / 10, 0, kDarkW - kDarkW * 6 / 10, kDarkH);
+    scene(house).setTo(cv::Scalar::all(190));
+    scene.convertTo(sum, CV_16UC3, kFrames);
+    night::Log log;
+    night::nightToneMap(sum, kFrames, 1.0, 32.0, night::NoiseCurve{}, out, log);
+    cv::Mat gray;
+    cv::cvtColor(out, gray, cv::COLOR_RGB2GRAY);
+    const double trees = cv::mean(gray(cv::Rect(200, 200, 400, 400)))[0], plain = cv::mean(gray(cv::Rect(house.x + 60, 200, 80, 400)))[0];
+    const std::string is = " (house " + std::to_string(plain) + ", trees " + std::to_string(trees) + ")";
+    check(plain > 165 && plain < 205 && trees < 36, "contrasty scene: bright house, dark trees" + is);
+}
+
 // A dim room as auto-exposure hands it over: a gray wall, a lamp and a shadow that light in the lens
 // keeps from being black. Its noise comes in blotches. The first frame (the test frame) has more of it.
 void checkDimRoom() {
@@ -382,6 +398,7 @@ int main() {
     checkDarkBurst();
     checkDimRoom();
     checkBlackFrame();
+    checkContrasty();
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;
 }
