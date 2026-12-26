@@ -37,6 +37,24 @@ class FaceConfirmationTest {
     }
 
     @Test
+    fun oneChanceHit_isNotEnoughWhenTwoAreNeeded() {
+        val c = FaceConfirmation(hits = 2)
+        val face = listOf(box(0.3f))
+        c.confirm(face, 0L)
+        c.confirm(face, 0L) // the same frame again says nothing new
+        assertEquals(nobody, c.filter(face, 0L))
+        c.confirm(nobody, 150 * ms)
+        assertEquals(nobody, c.filter(face, 150 * ms))
+        c.confirm(face, 300 * ms)
+        assertEquals(face, c.filter(face, 300 * ms))
+        // Too long ago to count together.
+        val late = FaceConfirmation(hits = 2)
+        late.confirm(face, 0L)
+        late.confirm(face, 900 * ms)
+        assertEquals(nobody, late.filter(face, 900 * ms))
+    }
+
+    @Test
     fun aLostFace_hasToBeConfirmedAgain() {
         val c = FaceConfirmation()
         c.confirm(listOf(box(0.3f)), 0L)

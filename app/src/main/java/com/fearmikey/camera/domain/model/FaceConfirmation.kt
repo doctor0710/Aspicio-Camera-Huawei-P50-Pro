@@ -8,9 +8,10 @@ import kotlin.math.abs
  * waiting doesn't tell them apart; FaceLocator rejected all of those and accepts most real faces.
  *
  * A confirmed face stays confirmed while the camera follows it: FaceLocator needs both eyes, and a face that
- * turns aside is still one. All boxes in one normalized frame. One thread. Unit-tested.
+ * turns aside is still one. FaceLocator has chance hits of its own on textures, so [hits] of them, from
+ * different frames, are needed. All boxes in one normalized frame. One thread. Unit-tested.
  */
-class FaceConfirmation(private val keepNs: Long = KEEP_NS) {
+class FaceConfirmation(private val keepNs: Long = KEEP_NS, private val hits: Int = 1) {
     private class Seen(var box: NormRect, var timeNs: Long)
 
     /** Faces the second detector found lately. */
@@ -21,7 +22,7 @@ class FaceConfirmation(private val keepNs: Long = KEEP_NS) {
 
     /** The second detector's faces in a frame taken at [timeNs]. */
     fun confirm(faces: List<NormRect>, timeNs: Long) {
-        if (faces.isNotEmpty()) found = faces.map { Seen(it, timeNs) }
+        found = found.filter { timeNs - it.timeNs in 1..keepNs } + faces.map { Seen(it, timeNs) }
     }
 
     /** Which of the camera's [faces] at [timeNs] are confirmed, in their order. */
@@ -31,7 +32,7 @@ class FaceConfirmation(private val keepNs: Long = KEEP_NS) {
             val known = followed.firstOrNull { same(it.box, face) }
             when {
                 known != null -> { known.box = face; known.timeNs = timeNs; true }
-                found.any { timeNs - it.timeNs <= keepNs && same(it.box, face) } -> followed.add(Seen(face, timeNs))
+                found.count { timeNs - it.timeNs <= keepNs && same(it.box, face) } >= hits -> followed.add(Seen(face, timeNs))
                 else -> false
             }
         }

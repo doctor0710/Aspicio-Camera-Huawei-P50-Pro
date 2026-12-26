@@ -15,6 +15,12 @@ object FaceLocator {
 
     private const val MAX_FACES = 5
     private const val MIN_CONFIDENCE = 0.3f
+
+    /**
+     * For live boxes: chance hits on textures mostly score 0.500 to 0.508, real faces 0.505 to 0.535,
+     * so this drops many of the former and few of the latter. They overlap: it is no proof.
+     */
+    const val LIVE_CONFIDENCE = 0.508f
     private const val DETECT_MAX_SIDE = 480
 
     /** Group shots: faces much smaller than the main one are background people. */
@@ -30,7 +36,7 @@ object FaceLocator {
      * to at most [maxSide] to keep detection fast (a larger [maxSide] finds smaller, farther
      * faces at a higher cost).
      */
-    fun findFaces(source: Bitmap, maxSide: Int = DETECT_MAX_SIDE): List<RectF> {
+    fun findFaces(source: Bitmap, maxSide: Int = DETECT_MAX_SIDE, minConfidence: Float = MIN_CONFIDENCE): List<RectF> {
         val scale = maxSide.toFloat() / maxOf(source.width, source.height)
         var w = (source.width * scale.coerceAtMost(1f)).toInt()
         val h = (source.height * scale.coerceAtMost(1f)).toInt()
@@ -46,7 +52,7 @@ object FaceLocator {
             val count = FaceDetector(w, h, MAX_FACES).findFaces(rgb565, faces)
             val found = faces.take(count)
                 .filterNotNull()
-                .filter { it.confidence() >= MIN_CONFIDENCE }
+                .filter { it.confidence() >= minConfidence }
                 .sortedByDescending { it.eyesDistance() }
             val largest = found.firstOrNull()?.eyesDistance() ?: return emptyList()
             val mid = PointF()

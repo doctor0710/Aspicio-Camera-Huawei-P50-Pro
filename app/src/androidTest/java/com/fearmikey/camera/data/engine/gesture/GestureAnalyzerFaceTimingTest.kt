@@ -149,7 +149,7 @@ class GestureAnalyzerFaceTimingTest {
     }
 
     /** The face boxes reported over 12 frames of [upright] when the camera claims a face with head box [head]. */
-    private fun facesReported(upright: Bitmap, head: NormRect): Int {
+    private fun facesReported(upright: Bitmap, head: NormRect, camera: Boolean = true): Int {
         val buffer = Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, Matrix().apply { postRotate(-90f) }, true)
         val eye = head.width * upright.width / 2.4f
         val fw = CameraFaceBoxes.FACE_WIDTH_PER_EYE * eye / upright.width
@@ -157,7 +157,8 @@ class GestureAnalyzerFaceTimingTest {
         val top = head.top + 1.3f * eye / upright.height - CameraFaceBoxes.EYE_LINE * fh
         val claimed = ViewfinderMapping.rotate(NormRect(head.centerX - fw / 2, top, head.centerX + fw / 2, top + fh), 270)
         var reported = 0
-        val analyzer = GestureAnalyzer(cameraFaces = { ts -> CameraFaceHistory.Sample(ts, listOf(claimed), 4000, 3000) }) {
+        val source = { ts: Long -> CameraFaceHistory.Sample(ts, listOf(claimed), 4000, 3000) }
+        val analyzer = GestureAnalyzer(cameraFaces = source.takeIf { camera }) {
             if (it.faceBoundingBox != null) reported++
         }
         repeat(12) { i ->
@@ -180,19 +181,22 @@ class GestureAnalyzerFaceTimingTest {
 
         val pictures = context.getExternalFilesDir(null)?.listFiles { f -> f.name.startsWith("face_") }.orEmpty()
         var found = 0
+        var alone = 0
         var wrong = 0
         for (file in pictures) {
             val (x, y, w) = file.nameWithoutExtension.split("_").takeLast(3).map { it.toFloat() / 100 }
             val picture = BitmapFactory.decodeFile(file.path)
             val h = w * 960 / 1280 * 1.33f
             if (facesReported(picture, NormRect(x - w / 2, y - h * 0.41f, x + w / 2, y + h * 0.59f)) > 0) found++
+            if (facesReported(picture, NormRect(0f, 0f, 0.1f, 0.1f), camera = false) > 0) alone++
             // The same picture with the camera pointing somewhere else in it.
             val away = if (x < 0.5f) 1f - w / 2 else w / 2
             if (facesReported(picture, NormRect(away - w / 2, y - h * 0.41f, away + w / 2, y + h * 0.59f)) > 0) wrong++
         }
-        Log.i(TAG, "PalmFaceTiming: camera faces confirmed $found of ${pictures.size}, wrongly $wrong")
+        Log.i(TAG, "PalmFaceTiming: camera faces confirmed $found of ${pictures.size}, wrongly $wrong; without the camera $alone")
         assertEquals(0, wrong)
         assertTrue("$found of ${pictures.size}", found >= pictures.size * 0.8)
+        assertTrue("without the camera: $alone of ${pictures.size}", alone >= pictures.size * 0.7)
     }
 
     /**

@@ -102,8 +102,10 @@ class GestureAnalyzer(
     /** Analyzed frames whose faces came from the camera since the last timing log. */
     private var cameraFaceFrames = 0
     private var usingCameraFaces: Boolean? = null
-    /** The camera takes doorways and lamps for faces: FaceLocator has to agree once. */
-    private val confirmation = FaceConfirmation()
+    /** The camera takes doorways and lamps for faces: FaceLocator has to agree twice. */
+    private val confirmation = FaceConfirmation(hits = 2)
+    /** The same for faces FaceLocator finds on its own, where the camera has no face detection. */
+    private val ownFaces = FaceConfirmation(hits = 3)
     private var lastConfirmNs = 0L
 
     override fun analyze(image: ImageProxy) {
@@ -157,6 +159,7 @@ class GestureAnalyzer(
             trackedFace = null
             otherFaces = emptyList()
             confirmation.clear()
+            ownFaces.clear()
             policy.resetHold()
             tracker.reset()
         }
@@ -425,6 +428,13 @@ class GestureAnalyzer(
             confirmation.confirm((boxes - confirmed.toSet()).filter { looksLikeFace(raw, rotation, it) }, frameNs)
             return confirmation.filter(boxes, frameNs).map { it.toRectF() }
         }
+        val own = searchAlone(raw, rotation)
+        ownFaces.confirm(own.map { it.toNorm() }, frameNs)
+        return ownFaces.filter(own.map { it.toNorm() }, frameNs).map { it.toRectF() }
+    }
+
+    /** FaceLocator over the whole frame, or around the face it follows. */
+    private fun searchAlone(raw: Bitmap, rotation: Int): List<RectF> {
         trackedFace?.let { last ->
             // Track: a window around the last face, at up to full analysis resolution.
             val w = last.width()
@@ -455,7 +465,7 @@ class GestureAnalyzer(
     private fun searchFaces(raw: Bitmap, rotation: Int, region: RectF, maxSide: Int): List<RectF> {
         val (crop, area) = cropUpright(raw, rotation, region, maxSide) ?: return emptyList()
         try {
-            return FaceLocator.findFaces(crop, maxSide).map { area.subRect(it) }
+            return FaceLocator.findFaces(crop, maxSide, FaceLocator.LIVE_CONFIDENCE).map { area.subRect(it) }
         } finally {
             if (crop !== raw) crop.recycle()
         }
