@@ -61,4 +61,36 @@ class NightFocusTest {
         assertEquals(null, NightFocus.fromViewfinder(at(9f, failed), at(0.5f, focused), tapped = true, zoom = 5f))
         assertEquals(null, NightFocus.fromViewfinder(null, at(0.5f, focused), tapped = false, zoom = 5f))
     }
+
+    @Test
+    fun theOwnersBlurredRoom_isNotFocusedAt40Centimeters() {
+        // The search in the dark failed and the camera rested at 0.17; the viewfinder's 2.54 was used instead.
+        val near = Reading(2.5382116f, State.FOCUSED, "2", 1f)
+        assertEquals(NightFocus.Choice(0.1693619f, false), NightFocus.choose(Reading(0.1693619f, State.FAILED, "2", 1f), near, 0.16937616f))
+        // Still searching: what the viewfinder shows right now counts, near or not.
+        assertEquals(NightFocus.Choice(2.5382116f, true), NightFocus.choose(Reading(8f, State.SEARCHING, "2", 1f), near, 0.17f))
+    }
+
+    @Test
+    fun unfinishedSearchWithoutAViewfinderFocus_goesToTheRestingPosition() {
+        assertEquals(NightFocus.Choice(0.17f, false), NightFocus.choose(Reading(8f, State.SEARCHING, "2", 1f), null, 0.17f))
+        assertEquals(NightFocus.Choice(8f, false), NightFocus.choose(Reading(8f, State.SEARCHING, "2", 1f), null, null))
+        assertEquals(NightFocus.Choice(0.5f, false), NightFocus.choose(Reading(0.5f, State.FOCUSED, "2", 1f), null, 0.17f))
+    }
+
+    @Test
+    fun memory_forgetsAFocusTheViewfinderHasLeftBehind() {
+        val ms = 1_000_000L
+        val memory = FocusMemory()
+        assertEquals(null, memory.recent())
+        memory.update(viewfinder, 0L)
+        memory.update(viewfinder.copy(distance = 7f, state = State.SEARCHING), 900 * ms)
+        assertEquals(viewfinder, memory.recent())
+        memory.update(viewfinder.copy(distance = 7f, state = State.SEARCHING), 1100 * ms)
+        assertEquals(null, memory.recent())
+        memory.update(viewfinder, 1200 * ms)
+        assertEquals(viewfinder, memory.recent())
+        memory.clear()
+        assertEquals(null, memory.recent())
+    }
 }

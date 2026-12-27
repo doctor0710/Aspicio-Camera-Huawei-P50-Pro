@@ -125,7 +125,7 @@ class Camera2Provider(
     @Volatile private var focusPoint: Pair<Float, Float>? = null
     /** Lens position (diopters) of a long-press lock (setLockedFocusDistance); null without one. */
     @Volatile private var lockedFocusDistance: Float? = null
-    /** The viewfinder's last focus (setViewfinderFocus); null if it never had any. */
+    /** Where the viewfinder was in focus a moment ago (setViewfinderFocus), or null. */
     @Volatile private var viewfinderFocus: NightFocus.Reading? = null
 
     @Volatile private var progressListener: ((Float) -> Unit)? = null
@@ -944,7 +944,10 @@ class Camera2Provider(
     private fun nightFocus(meter: Meter, chars: CameraCharacteristics): Meter {
         // Shooting at another zoom to keep the lens (shotZoom) doesn't change where it focuses.
         val seen = viewfinderFocus?.let { f -> if (shotZoom != null && f.zoom == currentZoomRatio) f.copy(zoom = meter.focus?.zoom ?: f.zoom) else f }
-        val choice = NightFocus.choose(meter.focus ?: return meter, seen)
+        val choice = NightFocus.choose(
+            meter.focus ?: return meter, seen,
+            resting = physicalChars(chars, meter.focus.lens)[CameraCharacteristics.LENS_INFO_HYPERFOCAL_DISTANCE]?.takeIf { it > 0f },
+        )
         // Without a tap metering ran continuous autofocus, which a still request then locks.
         val lockable = chars[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
         val hold = if (lockable) NightFocus.hold(meter.focus, choice, tapMetering(chars)?.focus == true, lockedFocus(chars) != null) else NightFocus.Hold.DISTANCE
@@ -1289,6 +1292,7 @@ class Camera2Provider(
                 var lockFocus = focusHold == NightFocus.Hold.LOCK // with the first frame, test frame or not
                 testData?.run {
                     metered.result?.let { result("metering ended", it) }
+                    note("viewfinder: ${hold?.viewfinder}, start ${hold?.start}")
                     event("metered ${meter.exposureNs} ns ISO ${meter.iso} boost ${meter.boost}, focus ${metered.focus} viewfinder $viewfinderFocus -> ${meter.focusDistance} ${meter.hold}")
                     note("zoom $currentZoomRatio${shotZoom?.let { " taken at $it to stay on the viewfinder's lens" } ?: ""}, stream $size, exposure compensation $exposureIndex, camera ${camera.id}, lens listed OIS ${hasOis(chars)}")
                     value("zoom", currentZoomRatio)
