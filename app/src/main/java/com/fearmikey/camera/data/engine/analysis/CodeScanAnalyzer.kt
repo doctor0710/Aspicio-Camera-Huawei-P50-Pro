@@ -56,6 +56,8 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) : AutoClos
     private val recent = LinkedHashMap<String, Tracked>()
     private var hadCodesInView = false
     private var closeUp = false
+    private var attempts = 0
+    private var paleQr = false
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "CodeScan") }
     private val busy = AtomicBoolean(false)
@@ -105,8 +107,12 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) : AutoClos
     private fun scan(job: Job) {
         val now = SystemClock.elapsedRealtime()
         // What just worked goes on working: changing over would make the outline flicker.
-        if (!hadCodesInView) closeUp = !closeUp
-        val found = agreement.filter(if (closeUp) decodeCloseUp(job.bitmap) else CodeDecoder.decode(job.bitmap), now)
+        if (!hadCodesInView) {
+            closeUp = !closeUp
+            // An odd number, so it falls on both views in turn.
+            paleQr = ++attempts % PALE_QR_EVERY == 0
+        }
+        val found = agreement.filter(if (closeUp) decodeCloseUp(job.bitmap) else CodeDecoder.decode(job.bitmap, paleQr = paleQr), now)
         for (code in found) {
             val tracked = recent[code.text]
             if (tracked != null) {
@@ -138,7 +144,7 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) : AutoClos
         val enlarge = Matrix().apply { setScale(ScanArea.ENLARGE, ScanArea.ENLARGE) }
         val middle = Bitmap.createBitmap(frame, area.left, area.top, area.width, area.height, enlarge, true)
         return try {
-            CodeDecoder.decode(middle).map { it.copy(corners = area.toFrame(it.corners)) }
+            CodeDecoder.decode(middle, paleQr = paleQr).map { it.copy(corners = area.toFrame(it.corners)) }
         } finally {
             if (middle !== frame) middle.recycle()
         }
@@ -170,5 +176,6 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) : AutoClos
         /** The whole analysis frame (1280 x 720); only a camera without that size gets scaled. */
         const val MAX_SIDE = 1280
         const val CLEAR_AFTER_MS = 4000L
+        const val PALE_QR_EVERY = 5
     }
 }

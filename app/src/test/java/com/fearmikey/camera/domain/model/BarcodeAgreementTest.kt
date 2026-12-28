@@ -35,6 +35,15 @@ class BarcodeAgreementTest {
     }
 
     @Test
+    fun shortNumbers_needAThirdRead() {
+        val a = BarcodeAgreement()
+        val code = listOf(ScannedCode("60821799", CodeFormat.EAN_8))
+        assertEquals(nothing, a.filter(code, 0))
+        assertEquals(nothing, a.filter(code, 100))
+        assertEquals(code, a.filter(code, 200))
+    }
+
+    @Test
     fun qrCodes_countAtOnce() {
         val qr = listOf(ScannedCode("https://example.com", CodeFormat.QR_CODE))
         assertEquals(qr, BarcodeAgreement().filter(qr, 0))

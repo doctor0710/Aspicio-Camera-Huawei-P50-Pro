@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * How long the live scanner takes to report a code. Frames: folders scan_<name> in the app's external files
  * dir, each with upright 720 x 1280 pictures of one code as the hand moves; none are in the repo, and without
- * any the test does nothing. Logs "CodeScanTiming: ..." per folder, alone and with another analyzer holding the
+ * any the test does nothing. Goes on for two seconds after the first report, to see wrong ones too. Logs "CodeScanTiming: ..." per folder, alone and with another analyzer holding the
  * analysis thread for 60 ms a frame, as the palm timer does.
  */
 @RunWith(AndroidJUnit4::class)
@@ -53,17 +53,21 @@ class CodeScanAnalyzerTest {
             }
             for (loadMs in listOf(0L, 60L)) {
                 val first = AtomicLong(0)
-                val analyzer = CodeScanAnalyzer { if (it.codes.isNotEmpty()) first.compareAndSet(0, SystemClock.elapsedRealtime()) }
+                val texts = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+                val analyzer = CodeScanAnalyzer { frame ->
+                    if (frame.codes.isNotEmpty()) first.compareAndSet(0, SystemClock.elapsedRealtime())
+                    frame.codes.mapTo(texts) { it.text }
+                }
                 val start = SystemClock.elapsedRealtime()
                 var i = 0
-                while (first.get() == 0L && SystemClock.elapsedRealtime() - start < 8000) {
+                while (SystemClock.elapsedRealtime() - (if (first.get() == 0L) start + 6000 else first.get()) < 2000) {
                     val t = SystemClock.elapsedRealtime()
                     analyzer.processFrame(frames[i++ % frames.size])
                     if (loadMs > 0) Thread.sleep(loadMs)
                     Thread.sleep((33 - (SystemClock.elapsedRealtime() - t)).coerceAtLeast(0))
                 }
                 (analyzer as? AutoCloseable)?.close()
-                Log.i("CodeScanTiming", "CodeScanTiming: ${set.name} load $loadMs ms: ${if (first.get() == 0L) "never" else "${first.get() - start} ms"}")
+                Log.i("CodeScanTiming", "CodeScanTiming: ${set.name} load $loadMs ms: ${if (first.get() == 0L) "never" else "${first.get() - start} ms"} $texts")
             }
         }
     }

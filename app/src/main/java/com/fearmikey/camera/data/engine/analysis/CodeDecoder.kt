@@ -7,14 +7,15 @@ import android.net.Uri
 import android.util.Log
 import com.fearmikey.camera.data.engine.processing.NativeVisionBridge
 import com.fearmikey.camera.domain.model.CodeFormat
+import com.fearmikey.camera.domain.model.QrReader
 import com.fearmikey.camera.domain.model.ScannedCode
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 
 /**
- * On-device QR code + EAN/UPC barcode decoding (OpenCV objdetect via
- * [NativeVisionBridge.nativeDecodeCodes]). Blocking: call off the main thread.
+ * On-device QR code + EAN/UPC barcode decoding: QR codes with ZXing ([QrReader]) and, when that finds none, with
+ * OpenCV; product barcodes with OpenCV ([NativeVisionBridge.nativeDecodeCodes]). Blocking: call off the main thread.
  */
 object CodeDecoder {
     private const val TAG = "CodeDecoder"
@@ -22,16 +23,20 @@ object CodeDecoder {
     private const val IMAGE_MAX_SIDE = 2048
     private const val IMAGE_FALLBACK_SIDE = 1024
 
-    /** Decodes an ARGB_8888 [bitmap]. Corners are normalized to the bitmap. */
-    fun decode(bitmap: Bitmap, tryHarder: Boolean = false): List<ScannedCode> {
+    /**
+     * Decodes an ARGB_8888 [bitmap]. Corners are normalized to the bitmap. [paleQr]: when ZXing finds no QR code, let
+     * OpenCV search too. It reads pale ones better, but takes several times as long as everything else together.
+     */
+    fun decode(bitmap: Bitmap, tryHarder: Boolean = false, paleQr: Boolean = true): List<ScannedCode> {
+        val qr = readQr(bitmap)
         val corners = FloatArray(MAX_CODES * 8)
         val raw = try {
-            NativeVisionBridge.nativeDecodeCodes(bitmap, corners, tryHarder)
+            NativeVisionBridge.nativeDecodeCodes(bitmap, corners, tryHarder, paleQr && qr.isEmpty())
         } catch (e: Exception) {
             Log.w(TAG, "Decode error: ${e.message}")
             null
-        } ?: return emptyList()
-        return (0 until raw.size / 2).mapNotNull { i ->
+        } ?: return qr
+        return qr + (0 until raw.size / 2).mapNotNull { i ->
             val text = decodeText(raw[i * 2 + 1]).trimEnd('\u0000')
             if (text.isBlank()) return@mapNotNull null
             ScannedCode(
@@ -40,6 +45,19 @@ object CodeDecoder {
                 corners = corners.copyOfRange(i * 8, i * 8 + 8).toList(),
             )
         }
+    }
+
+    /** Pixels of the last picture, per thread: the live scanner reads up to ten a second. */
+    private val pixels = ThreadLocal<IntArray>()
+
+    private fun readQr(bitmap: Bitmap): List<ScannedCode> = try {
+        val size = bitmap.width * bitmap.height
+        val row = pixels.get()?.takeIf { it.size == size } ?: IntArray(size).also { pixels.set(it) }
+        bitmap.getPixels(row, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        QrReader.read(row, bitmap.width, bitmap.height)
+    } catch (e: Exception) {
+        Log.w(TAG, "QR code reader failed: $e")
+        emptyList()
     }
 
     /**

@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- QR codes that the scanner never recognized, such as some printed on bottles and light ones on a dark background, are read now (with the ZXing library, on the device).
 - QR codes and barcodes are read much sooner, above all small ones and those held far away: the scanner looks at every detail of the picture and at an enlarged view of its middle, and no longer waits for the palm timer.
 - The scanner no longer suggests barcodes that aren't there, read once from a texture such as a steering wheel's grip. A product barcode now has to be read twice.
 
