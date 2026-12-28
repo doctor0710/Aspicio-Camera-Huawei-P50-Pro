@@ -185,6 +185,9 @@ dependencies {
     // OpenCV (Apache-2.0, Maven Central) - native code consumed via prefab
     implementation(libs.opencv)
 
+    // ZXing (Apache-2.0, Maven Central) - QR codes; plain Java
+    implementation(libs.zxing.core)
+
     // ONNX Runtime (MIT, Maven Central) - only the AAR file, unpacked by unpackOnnxRuntime
     onnxRuntimeAar("${libs.onnxruntime.android.get()}@aar")
 

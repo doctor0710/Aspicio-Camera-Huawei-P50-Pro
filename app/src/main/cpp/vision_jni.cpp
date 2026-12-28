@@ -899,11 +899,12 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetect
 // or null when nothing was decoded. For code i, cornersOut[8i..8i+7] receives the
 // four (x, y) corners normalized to the bitmap size. At most cornersOut.length / 8
 // codes are returned. tryHarder adds an inverted-image pass (for still images).
+// qrCodes: false when QrReader (ZXing) has already found the QR codes.
 // ===========================================================================
 
 JNIEXPORT jobjectArray JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDecodeCodes(
-        JNIEnv* env, jobject, jobject bitmap, jfloatArray cornersOut, jboolean tryHarder) {
+        JNIEnv* env, jobject, jobject bitmap, jfloatArray cornersOut, jboolean tryHarder, jboolean qrCodes) {
     struct Found {
         std::string format;
         std::string text;
@@ -984,9 +985,9 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDecode
         }
     };
 
-    decodeQr(gray);
+    if (qrCodes) decodeQr(gray);
     decodeBarcodes(gray);
-    if (found.empty() && tryHarder) {
+    if (found.empty() && tryHarder && qrCodes) {
         // Light-on-dark (inverted) QR codes.
         cv::Mat inverted;
         cv::bitwise_not(gray, inverted);

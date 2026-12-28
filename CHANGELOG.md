@@ -4,10 +4,6 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Fixed
-
-- White face boxes no longer appear on doorways, lamps, steering wheels and other things that aren't faces. The camera's own face detection reports those, so a face now has to be confirmed by a small face detection network (YuNet, on the device) before it is marked. The palm timer and Portrait use it too, instead of Android's old detector.
-- On devices with only one camera, the switch-camera button is gone; tapping it left a frozen, blurred picture. A device with only a front camera now opens that one. If the missing camera turns up later, restart the app to get the button back.
 ### Added
 
 - Night and Portrait photos now say in the file what kind of photo they are, in the way Google Photos reads. Google Photos then shows a moon on Night photos (checked on a Pixel). It takes the icon from the phone's own camera app, so other phones may show none.
@@ -30,6 +26,11 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- QR codes that the scanner never recognized, such as some printed on bottles and light ones on a dark background, are read now (with the ZXing library, on the device).
+- QR codes and barcodes are read much sooner, above all small ones and those held far away: the scanner looks at every detail of the picture and at an enlarged view of its middle, and no longer waits for the palm timer.
+- The scanner no longer suggests barcodes that aren't there, read once from a texture such as a steering wheel's grip. A product barcode now has to be read twice.
+- White face boxes no longer appear on doorways, lamps, steering wheels and other things that aren't faces. The camera's own face detection reports those, so a face now has to be confirmed by a small face detection network (YuNet, on the device) before it is marked. The palm timer and Portrait use it too, instead of Android's old detector.
+- On devices with only one camera, the switch-camera button is gone; tapping it left a frozen, blurred picture. A device with only a front camera now opens that one. If the missing camera turns up later, restart the app to get the button back.
 - Night: pressing stop early now uses every frame that was already taken, instead of only those that had been combined.
 - Night: a photo of a dark room is no longer blurred all over because the lens went back to something near the viewfinder had focused on earlier.
 - Night: when the camera has to focus again for the photo, the lens now stays exactly where autofocus put it. Before, it was sent to the distance that was read, which could still be changing.

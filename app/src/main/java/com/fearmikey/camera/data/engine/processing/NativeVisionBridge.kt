@@ -198,7 +198,7 @@ object NativeVisionBridge {
     // {format0, payload0, format1, payload1, ...} or null; [cornersOut] receives 8
     // normalized floats (4 corners) per code and its size caps the number of codes.
     // Use CodeDecoder rather than calling this directly.
-    external fun nativeDecodeCodes(bitmap: Bitmap, cornersOut: FloatArray, tryHarder: Boolean): Array<ByteArray>?
+    external fun nativeDecodeCodes(bitmap: Bitmap, cornersOut: FloatArray, tryHarder: Boolean, qrCodes: Boolean): Array<ByteArray>?
 
     // Open-palm detector (spread or relaxed fingers) next to the given face. [otherFaces]
     // holds normalized {left, top, right, bottom} per other person, whose skin is ignored.

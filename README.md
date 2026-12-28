@@ -84,6 +84,7 @@ All runtime dependencies are free software:
 |---|---|
 | AndroidX (Compose, CameraX, DataStore, Lifecycle) | Apache-2.0 |
 | OpenCV 4.12 (`org.opencv:opencv`, Maven Central) | Apache-2.0 |
+| ZXing 3.6 (`com.google.zxing:core`, Maven Central) | Apache-2.0 |
 | ONNX Runtime 1.32 (`com.microsoft.onnxruntime:onnxruntime-android`, Maven Central; native library only) | MIT |
 | Kotlin stdlib / coroutines | Apache-2.0 |
 | PP-HumanSeg person-segmentation model (`human_segmentation_pphumanseg_2023mar.onnx` from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg), ported from PaddleHub) | Apache-2.0 |
