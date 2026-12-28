@@ -39,7 +39,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong; Standard uses the app's own gyro stabilizer where the phone is suited to it), smooth zoom while recording, torch, 10-bit **HDR video** (HLG), H.264 or H.265 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
 - **Macro focus** mode.
 - **Underwater** mode: restores the reds and greens water takes out (camera color control where the phone allows it, else photos are corrected after saving).
-- **Save depth for other apps**: Portrait photos can carry their depth map and the unblurred photo (Dynamic Depth), so gallery apps can change the blur later.
+- **Editable blur**: Portrait photos carry their depth map and the unblurred photo (Dynamic Depth), so the blur can be changed or removed later in Google Photos and other gallery apps that read depth photos. Left out with Underwater on where photos are corrected after saving.
 - **RAW + JPEG** (DNG) capture.
 - **Ultra HDR** photos (JPEG with a gain map, Android 14+) in Photo mode, and **Rich color** (Display P3) for HDR, Night, Long exposure and RAW + JPEG photos where the camera offers them.
 - **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (two small on-device networks, MediaPipe's palm detector and hand landmark model run with ONNX Runtime, so peace signs, pointing fingers and thumbs-up don't start it; no network access).
@@ -88,6 +88,7 @@ All runtime dependencies are free software:
 | ONNX Runtime 1.32 (`com.microsoft.onnxruntime:onnxruntime-android`, Maven Central; native library only) | MIT |
 | Kotlin stdlib / coroutines | Apache-2.0 |
 | PP-HumanSeg person-segmentation model (`human_segmentation_pphumanseg_2023mar.onnx` from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg), ported from PaddleHub) | Apache-2.0 |
+| YuNet face detection model (`face_detection_yunet_2023mar.onnx` from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), unchanged) | MIT |
 | Depth Anything V2 Small depth model ([DepthAnything/Depth-Anything-V2](https://github.com/DepthAnything/Depth-Anything-V2), the ONNX export from [onnx-community](https://huggingface.co/onnx-community/depth-anything-v2-small) unchanged, shipped as `depth_anything_v2_small.onnx`) | Apache-2.0 |
 | Real-ESRGAN general x4v3 upscaler ([xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), both official checkpoints of release v0.2.5.0, strong and weak denoise, in one ONNX file built by `tools/zoom-enhance/export_dni.py`, shipped as `realesr_general_x4v3_dni.onnx`) | BSD-3-Clause |
 | MediaPipe Hands palm detector, full variant ([google-ai-edge/mediapipe](https://github.com/google-ai-edge/mediapipe), Google's `palm_detection_full.tflite` converted by `tools/palm-detector/convert_palm.py`, shipped as `palm_detection_full.onnx`) | Apache-2.0 |

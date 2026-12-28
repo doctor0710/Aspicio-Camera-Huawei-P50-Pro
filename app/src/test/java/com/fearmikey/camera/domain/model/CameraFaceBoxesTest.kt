@@ -156,15 +156,24 @@ class CameraFaceBoxesTest {
         assertEquals(1000 * ms + 66 * ms, hit!!.timestampNs)
         // 100+ ms from every result: stale.
         assertNull(h.facesFor(1000 * ms + 9 * 33 * ms + 120 * ms))
-        // The camera keeps reporting results but no faces: after a second the analyzer searches itself.
+        // The camera keeps reporting results but no faces: that counts, however long.
         var t = 1000 * ms + 10 * 33 * ms
-        while (t < 2500 * ms) {
+        while (t < 5000 * ms) {
             h.add(CameraFaceHistory.Sample(t, emptyList(), 4000, 3000))
-            if (t - (1000 * ms + 9 * 33 * ms) < 900 * ms) assertNotNull("recent face: an empty result counts", h.facesFor(t))
+            assertTrue(h.facesFor(t)!!.faces.isEmpty())
             t += 33 * ms
         }
-        assertNull("quiet for over a second", h.facesFor(t - 33 * ms))
         h.clear()
         assertNull(h.facesFor(t))
+        // After a rebind too: the camera is known to report faces.
+        h.add(CameraFaceHistory.Sample(t, emptyList(), 4000, 3000))
+        assertNotNull(h.facesFor(t))
+    }
+
+    @Test
+    fun aCameraThatNeverReportedAFace_leavesTheSearchToTheAnalyzer() {
+        val h = CameraFaceHistory()
+        for (i in 0L until 100L) h.add(CameraFaceHistory.Sample(i * 33_000_000L, emptyList(), 4000, 3000))
+        assertNull(h.facesFor(99 * 33_000_000L))
     }
 }

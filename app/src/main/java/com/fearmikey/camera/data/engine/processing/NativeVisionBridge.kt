@@ -16,8 +16,11 @@ object NativeVisionBridge {
     }
 
     // Night / Long exposure: aligned temporal merge of a YUV_420_888 burst. [longExposure]
-    // accumulates linear light + per-pixel peak instead of the night 8-bit sum.
-    external fun nativeNightCreate(width: Int, height: Int, longExposure: Boolean): Long
+    // accumulates linear light + per-pixel peak instead of the night 8-bit sum. [fullRange]: the
+    // frame's values run from 0 to 255 (YuvRange), else video range.
+    /** Night: finish that many times brighter than usual (the user's exposure correction). */
+    external fun nativeNightSetBias(ptr: Long, bias: Float)
+    external fun nativeNightCreate(width: Int, height: Int, longExposure: Boolean, zoom: Float): Long
     external fun nativeNightAddFrame(
         ptr: Long,
         y: ByteBuffer,
@@ -26,6 +29,7 @@ object NativeVisionBridge {
         yRowStride: Int,
         uvRowStride: Int,
         uvPixelStride: Int,
+        fullRange: Boolean,
     ): Boolean
     external fun nativeNightFrameCount(ptr: Long): Int
     // Night: brighten in linear light by max(minGain, measured gain), at most maxGain and 5 EV,
@@ -33,6 +37,11 @@ object NativeVisionBridge {
     // linear mean x minGain with light-trail recovery (maxGain unused). Both are sharpened once
     // and dithered from 16 to 8 bits.
     external fun nativeNightFinish(ptr: Long, out: Bitmap, rotationDegrees: Int, minGain: Float, maxGain: Float): Boolean
+    // Night: the merge so far, area-averaged to the size of [out] and tone mapped like the photo.
+    // False before the reference frame is picked.
+    external fun nativeNightPreview(ptr: Long, out: Bitmap, rotationDegrees: Int, minGain: Float, maxGain: Float): Boolean
+    // The log lines of this burst so far.
+    external fun nativeNightReport(ptr: Long): String
     external fun nativeNightRelease(ptr: Long)
 
     // Gyro delay (PictureMotion.cpp): gray copy of an RGBA frame, its long side at most 320, and how far the
@@ -58,6 +67,7 @@ object NativeVisionBridge {
         yRowStride: Int,
         uvRowStride: Int,
         uvPixelStride: Int,
+        fullRange: Boolean,
     ): Boolean
     // Merged image into [gridOut] (grid size), turned upright by rotationDegrees and with the
     // brightness and color of [photo] (the upright still taken with the burst); [counts]
@@ -81,6 +91,14 @@ object NativeVisionBridge {
 
     // Frees all of Portrait's networks; waits for a run in progress (not on the main thread).
     external fun nativeUnloadPortraitModels()
+
+    // Face detection (FaceNet.cpp, OpenCV DNN): [model] is face_detection_yunet_2023mar.onnx's content
+    // in a direct buffer. Loaded once per process; use it through FaceLocator.
+    external fun nativeLoadFaceModel(model: ByteBuffer): Boolean
+
+    // Faces in the upright [bitmap] (ARGB_8888), searched at [maxSide] px: per face the box x y w h,
+    // the middle of the eyes x y (pixels of [bitmap]) and the score. Null after an error.
+    external fun nativeDetectFaces(bitmap: Bitmap, maxSide: Int, minScore: Float): FloatArray?
 
     // The palm timer's palm detection network (PalmDetector.cpp, ONNX Runtime): [model] is
     // palm_detection_full.onnx's content in a direct buffer. Loaded once per process.
@@ -169,7 +187,7 @@ object NativeVisionBridge {
     // (2 | 8 = the network's mask merged with it), 16 = [depthOut] holds the depth.
     // [depthOut] (may be null): receives the depth network's relative disparity (larger =
     // nearer) of the unblurred frame, resized to [depthWidth] x [depthHeight], row-major
-    // ("Save depth for other apps", DynamicDepth). Untouched without a depth model.
+    // ("Editable blur", DynamicDepth). Untouched without a depth model.
     // [freeDepthNetwork] unloads the depth network once it has run, before the blur.
     external fun nativePortraitBokeh(
         bitmap: Bitmap, faceBoxes: FloatArray, strength: Float, focusX: Float, focusY: Float,

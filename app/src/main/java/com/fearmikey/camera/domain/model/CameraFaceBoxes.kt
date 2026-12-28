@@ -92,35 +92,34 @@ class CameraFaceHistory(private val capacity: Int = 16) {
     class Sample(val timestampNs: Long, val faces: List<NormRect>, val cropWidth: Int, val cropHeight: Int)
 
     private val samples = ArrayDeque<Sample>()
-    private var lastFaceNs = Long.MIN_VALUE
     private var supported = false
+    /** The camera has reported a face since the app started: its face detection works. */
+    private var works = false
 
     @Synchronized
     fun add(sample: Sample) {
         supported = true
         samples.addLast(sample)
         while (samples.size > capacity) samples.removeFirst()
-        if (sample.faces.isNotEmpty()) lastFaceNs = maxOf(lastFaceNs, sample.timestampNs)
+        if (sample.faces.isNotEmpty()) works = true
     }
 
     /** The camera stopped (rebind, other camera): forget everything. */
     @Synchronized
     fun clear() {
         samples.clear()
-        lastFaceNs = Long.MIN_VALUE
         supported = false
     }
 
     /**
      * The result for the frame taken at [frameNs], or null when the analyzer should find faces
-     * itself: no result within [maxSkewNs] of the frame (stale or missing), or the camera has not
-     * reported a face for [quietNs] (it may list face detection and never report one, like the
-     * emulator, or miss a face the framework detector finds).
+     * itself: no result within [maxSkewNs] of the frame (stale or missing), or the camera has never
+     * reported a face (it may list face detection and never report one, like the emulator). Once it
+     * has, its "no face" counts: FaceLocator alone sees faces in a steering wheel or a floor mat.
      */
     @Synchronized
-    fun facesFor(frameNs: Long, maxSkewNs: Long = MAX_SKEW_NS, quietNs: Long = QUIET_NS): Sample? {
-        if (!supported || samples.isEmpty()) return null
-        if (lastFaceNs == Long.MIN_VALUE || frameNs - lastFaceNs > quietNs) return null
+    fun facesFor(frameNs: Long, maxSkewNs: Long = MAX_SKEW_NS): Sample? {
+        if (!supported || samples.isEmpty() || !works) return null
         val nearest = samples.minByOrNull { abs(it.timestampNs - frameNs) } ?: return null
         return nearest.takeIf { abs(it.timestampNs - frameNs) <= maxSkewNs }
     }
@@ -128,7 +127,5 @@ class CameraFaceHistory(private val capacity: Int = 16) {
     companion object {
         /** About three frames at 30 fps: older (or newer) results describe another moment. */
         const val MAX_SKEW_NS = 100_000_000L
-        /** After this long without a face from the camera, the analyzer searches faces itself again. */
-        const val QUIET_NS = 1_000_000_000L
     }
 }

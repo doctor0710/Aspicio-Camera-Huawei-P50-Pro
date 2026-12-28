@@ -91,15 +91,19 @@ class CameraViewModel(
     val panoramaProgress: StateFlow<PanoramaProgress?> = _panoramaProgress.asStateFlow()
 
     /**
-     * How far the camera has turned since a hold-still (Night) capture began, in degrees times
+     * How far the camera has turned since a hold-still (Night) capture began exposing, in degrees times
      * the zoom ratio (the same turn moves a zoomed-in picture further; x: + = turned right,
      * y: + = tilted down); drives the viewfinder's aim reticle. Zero when idle or without a
      * rotation sensor.
      */
     private val _captureMotion = MutableStateFlow(androidx.compose.ui.geometry.Offset.Zero)
     val captureMotion: StateFlow<androidx.compose.ui.geometry.Offset> = _captureMotion.asStateFlow()
-    /** Device->world rotation matrix when the capture began; null when not tracking. */
+    /** Device->world rotation matrix when the burst began; null when not tracking. */
     private var motionAnchor: FloatArray? = null
+
+    /** The Night merge so far (upright, not mirrored), shown while its frames come in; null before. */
+    private val _nightPreview = MutableStateFlow<android.graphics.Bitmap?>(null)
+    val nightPreview: StateFlow<android.graphics.Bitmap?> = _nightPreview.asStateFlow()
 
     /** Device attitude for the horizon (landscape) and top-down levelers. */
     private val _levelState = MutableStateFlow(LevelState())
@@ -186,6 +190,7 @@ class CameraViewModel(
         setupGestureTrigger()
         setupPanoramaListener()
         captureEngine.setOnCameraReadyListener { onCameraReady() }
+        captureEngine.setOnCameraFacingsListener { onCameraFacings(it) }
         // The camera session restarted (settings rebind, back from a Night/HDR/RAW capture):
         // nothing is held any more, so the ring must not claim it is.
         captureEngine.setOnFocusReleasedListener { releaseFocus() }
@@ -199,6 +204,9 @@ class CameraViewModel(
                 // Once processing (also set locally by finishCaptureEarly) late frame reports are ignored.
                 if (it.isProcessing && it.captureStage?.phase != CapturePhase.PROCESSING) it.copy(captureStage = stage) else it
             }
+        }
+        captureEngine.setOnNightPreviewListener(isShown = { _nightPreview.subscriptionCount.value > 0 }) { bitmap ->
+            if (_uiState.value.isHoldStillCapture) _nightPreview.value = bitmap
         }
         captureEngine.setOnCodeScanListener { frame -> onCodeScanFrame(frame) }
         captureEngine.setOnPortraitFacesListener { frame -> _portraitFaces.value = frame }
@@ -445,6 +453,8 @@ class CameraViewModel(
 
     fun onResume() {
         startLeveler()
+        // Nothing binds anew on returning, but a camera may have come or gone meanwhile.
+        captureEngine.cameraFacings()?.let { onCameraFacings(it) }
     }
 
     /**
@@ -615,10 +625,22 @@ class CameraViewModel(
 
     fun toggleCamera() {
         val state = _uiState.value
+        if (state.canFlipCamera) openCamera(front = !state.isFrontCamera)
+    }
+
+    /** The flip button only shows with a camera on both sides; without the wanted one the other opens. */
+    private fun onCameraFacings(facings: com.fearmikey.camera.domain.model.CameraFacings) {
+        _uiState.update { it.copy(canFlipCamera = facings.canFlip) }
+        val front = _uiState.value.isFrontCamera
+        val usable = facings.usableFront(front)
+        if (usable != front) openCamera(usable)
+    }
+
+    private fun openCamera(front: Boolean) {
+        val state = _uiState.value
         if (state.isRecording || state.isProcessing || state.isPanoramaCapturing || state.astroSession != null) return
-        val nextIsFront = !_uiState.value.isFrontCamera
         cancelZoomMove()
-        _uiState.update { it.copy(isFrontCamera = nextIsFront) }
+        _uiState.update { it.copy(isFrontCamera = front) }
         _zoomState.value = ZoomUiState()
         // The other camera opens at 1x; onCameraReady moves it to the mode's starting zoom.
         pendingDefaultZoom = true
@@ -628,7 +650,7 @@ class CameraViewModel(
         val surfaceProvider = currentSurfaceProvider
         
         if ((lifecycleOwner != null) && (surfaceProvider != null)) {
-            captureEngine.bindToLifecycle(lifecycleOwner, surfaceProvider, selectorFor(nextIsFront), currentMeteringPointProvider)
+            captureEngine.bindToLifecycle(lifecycleOwner, surfaceProvider, selectorFor(front), currentMeteringPointProvider)
         }
         refreshLensRow()
     }
@@ -941,9 +963,16 @@ class CameraViewModel(
         // Snapshot the pipeline now: the scene state may change while the burst runs. A Zoom
         // Enhance burst is a Camera2 capture while its frames are shot.
         val zoomBurst = _uiState.value.modeCaps.pipeline == CapturePipeline.PHOTO && captureEngine.plansZoomBurst()
+        val touchNs = System.nanoTime()
+        _nightPreview.value = null
+        // The countdown is part of the same update, so it runs from the first frame after the touch.
+        val hold = if (!zoomBurst && _uiState.value.modeCaps.pipeline.showsHoldStillUi) captureEngine.expectHold(touchNs) else null
         _uiState.update {
             val pipeline = if (zoomBurst) CapturePipeline.ZOOM_BURST else it.modeCaps.pipeline
-            it.copy(isProcessing = true, capturePipeline = pipeline, captureProgress = 0f, captureStage = null)
+            it.copy(
+                isProcessing = true, capturePipeline = pipeline, captureNumber = it.captureNumber + 1,
+                captureProgress = 0f, captureStage = hold,
+            )
         }
         val capture = Any()
         activeCapture = capture
@@ -1824,7 +1853,9 @@ class CameraViewModel(
      * [rotationMatrix] must be current (rotation-vector sensors only).
      */
     private fun updateCaptureMotion() {
-        if (!_uiState.value.isHoldStillCapture) {
+        // Moving while the camera still meters costs nothing: the aim is set by the first frames.
+        val state = _uiState.value
+        if (!state.isHoldStillCapture || state.captureStage?.phase != CapturePhase.EXPOSING) {
             if (motionAnchor != null) {
                 motionAnchor = null
                 _captureMotion.value = androidx.compose.ui.geometry.Offset.Zero
