@@ -67,6 +67,7 @@ import com.fearmikey.camera.domain.model.AutoNight
 import com.fearmikey.camera.domain.model.LowLightFps
 import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.NightFocus
+import com.fearmikey.camera.domain.model.FocusMemory
 import com.fearmikey.camera.domain.model.NightViewfinder
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.LensStops
@@ -143,7 +144,7 @@ class CameraXProvider(
     @Volatile private var focusPinned = false
     /** Long-press lock: lens position (diopters) from the latest preview frame; null until one arrives. */
     @Volatile private var pinnedFocusDistance: Float? = null
-    @Volatile private var viewfinderFocus: NightFocus.Reading? = null
+    private val viewfinderFocus = FocusMemory()
     // Camera thread only (logPortraitLens).
     private var lensLogDistance = -1f
     private var lensLogState = -2
@@ -280,7 +281,7 @@ class CameraXProvider(
         val cameraChanged = cameraSelector != lastCameraSelector || lifecycleOwner !== lastLifecycleOwner
         lastLifecycleOwner = lifecycleOwner
         lastSurfaceProvider = surfaceProvider
-        if (lastCameraSelector != cameraSelector) viewfinderFocus = null
+        if (lastCameraSelector != cameraSelector) viewfinderFocus.clear()
         lastCameraSelector = cameraSelector
         this.meteringPointProvider = meteringPointProvider
 
@@ -2170,7 +2171,7 @@ class CameraXProvider(
                 viewfinderReading = reading
                 if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
-                if (reading.focus.state == NightFocus.State.FOCUSED) viewfinderFocus = reading.focus
+                viewfinderFocus.update(reading.focus, result[android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP] ?: System.nanoTime())
                 trackStabilization(result)
                 traceZoom(request, result)
                 sensorFaces.onResult(result, boundPreview, isFrontCamera)?.let { f -> mainExecutor.execute { sensorFacesListener?.invoke(f) } }
@@ -2453,8 +2454,8 @@ class CameraXProvider(
      */
     fun lockedFocusDistance(): Float? = if (focusPinned) pinnedFocusDistance else null
 
-    /** The last time the viewfinder was in focus, for a Night burst whose own autofocus finds nothing (NightFocus). */
-    fun viewfinderFocus(): NightFocus.Reading? = viewfinderFocus
+    /** Where the viewfinder was in focus a moment ago, for a Night burst whose own autofocus finds nothing (NightFocus). */
+    fun viewfinderFocus(): NightFocus.Reading? = viewfinderFocus.recent()
 
     /**
      * Forgets what a tap or long-press held, drops its pending result and unfreezes exposure.

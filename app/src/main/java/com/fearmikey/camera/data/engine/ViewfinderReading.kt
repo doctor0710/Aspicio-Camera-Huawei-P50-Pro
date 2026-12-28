@@ -6,6 +6,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.RggbChannelVector
+import android.os.Build
 import com.fearmikey.camera.domain.model.LensValue
 import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.NightFocus
@@ -24,7 +25,11 @@ class ViewfinderReading(
     val focus: NightFocus.Reading,
     val color: WhiteBalance?,
     val fNumber: Float?,
+    /** For the test data: how the camera brightens the viewfinder. */
+    private val brightening: String = "",
 ) {
+    override fun toString() = "exposure $latest settled ${metered != null} converged $converged, focus $focus, color ${color != null}, $brightening"
+
     /** Auto white balance's answer, to be set by hand in another session. */
     class WhiteBalance(private val gains: RggbChannelVector, private val transform: ColorSpaceTransform) {
         fun apply(builder: CaptureRequest.Builder) {
@@ -50,7 +55,10 @@ class ViewfinderReading(
                 if (gains != null && transform != null) WhiteBalance(gains, transform) else null
             }
             val metered = settling.settled(result)
-            return ViewfinderReading(metered, settling.converged, settling.metered, NightFocusReader.read(result), color.value, result[CaptureResult.LENS_APERTURE])
+            return ViewfinderReading(metered, settling.converged, settling.metered, NightFocusReader.read(result), color.value, result[CaptureResult.LENS_APERTURE],
+                "AE mode ${result[CaptureResult.CONTROL_AE_MODE]} state ${result[CaptureResult.CONTROL_AE_STATE]}, low-light boost " +
+                    "${if (Build.VERSION.SDK_INT >= 35) result[CaptureResult.CONTROL_LOW_LIGHT_BOOST_STATE] else null}, frame ${result[CaptureResult.SENSOR_FRAME_DURATION]} ns",
+            )
         }
     }
 

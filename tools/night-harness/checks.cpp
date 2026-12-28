@@ -233,6 +233,16 @@ void checkDarkBurst() {
         check(litSd[0] < 0.05 * litMean[0], name + "and smooth (" + std::to_string(litSd[0]) + ")");
         check(darkMean[0] < 6 && darkSd[0] < 2.5, name + "black stays black (" + std::to_string(darkMean[0]) + " +- " + std::to_string(darkSd[0]) + ")");
     }
+    // A dark picture frame on a wall, a quarter of a small pixel off after alignment: still the same.
+    cv::Mat wall(384, 512, CV_32F, cv::Scalar(100)), nudged, wallA, wallB;
+    cv::rectangle(wall, {150, 100, 200, 160}, cv::Scalar(5), 12);
+    cv::GaussianBlur(wall, wall, cv::Size(0, 0), 0.8);
+    cv::warpAffine(wall, nudged, cv::Matx23d(1, 0, 0.25, 0, 1, 0.25), wall.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+    wall.convertTo(wallA, CV_8U);
+    nudged.convertTo(wallB, CV_8U);
+    double leastWeight = 0;
+    cv::minMaxLoc(night::matchWeights(wallA, wallB).weights, &leastWeight);
+    check(leastWeight > 0, "edges a quarter pixel off are merged (least weight " + std::to_string(leastWeight) + ")");
     // Something lit that moved must not pass for noise, even though nothing else is that bright.
     Burst still = darkBurst(1, 1, 0.0);
     cv::Mat a, b, moved;
@@ -245,6 +255,46 @@ void checkDarkBurst() {
     const cv::Mat inside = litSmall > 200;
     const double weight = cv::mean(night::matchWeights(a, b).weights, inside)[0] / night::kWeightOne;
     check(weight < 0.3, "a lit thing that moved is not merged (weight " + std::to_string(weight) + ")");
+}
+
+// A pale wall with a black picture frame, zoomed in: the frame must not decide how bright the wall gets, and
+// comes out black, also when the wall is bright already.
+void checkBlackFrame() {
+    constexpr int kFrames = 8;
+    for (const int wall : {116, 172}) {
+        const int black = wall == 116 ? 6 : 34;
+        cv::Mat scene(kDarkH, kDarkW, CV_8UC3, cv::Scalar::all(wall)), sum, out;
+        cv::rectangle(scene, {0, 0, kDarkW * 18 / 100, kDarkH}, cv::Scalar::all(black), cv::FILLED);
+        // Its glass and the dark parts of the picture are not quite black: only its edge sets the black point.
+        if (wall == 116) cv::rectangle(scene, {kDarkW * 2 / 100, 0, kDarkW * 26 / 100, kDarkH}, cv::Scalar::all(22), cv::FILLED);
+        scene.convertTo(sum, CV_16UC3, kFrames);
+        night::Log log;
+        cv::Mat again = sum.clone(), darker;
+        night::nightToneMap(sum, kFrames, 1.0, 32.0, night::NoiseCurve{}, out, log);
+        night::nightToneMap(again, kFrames, 1.0, 32.0, night::NoiseCurve{}, darker, log, false, 0.5);
+        const cv::Rect onWall(kDarkW / 2, 200, 400, 400);
+        check(cv::mean(darker(onWall))[0] < cv::mean(out(onWall))[0] - 25, "exposure correction: a stop less is darker");
+        const double wallOut = cv::mean(out(cv::Rect(kDarkW / 2, 200, 400, 400)))[0], blackOut = cv::mean(out(cv::Rect(100, 200, 200, 400)))[0];
+        const std::string is = " (wall " + std::to_string(wallOut) + ", black " + std::to_string(blackOut) + ")";
+        if (wall == 116) check(wallOut > 140 && wallOut < 160, "black frame: a dim wall is brightened" + is);
+        else check(wallOut > 140 && wallOut < 160 && blackOut < 24, "black frame: a bright wall comes down to the same level, black is black" + is);
+    }
+}
+
+// A white house before dark trees at dusk: the house gets brighter than a room's wall, the trees stay dark.
+void checkContrasty() {
+    constexpr int kFrames = 8;
+    cv::Mat scene(kDarkH, kDarkW, CV_8UC3, cv::Scalar::all(36)), sum, out;
+    const cv::Rect house(kDarkW * 6 / 10, 0, kDarkW - kDarkW * 6 / 10, kDarkH);
+    scene(house).setTo(cv::Scalar::all(190));
+    scene.convertTo(sum, CV_16UC3, kFrames);
+    night::Log log;
+    night::nightToneMap(sum, kFrames, 1.0, 32.0, night::NoiseCurve{}, out, log);
+    cv::Mat gray;
+    cv::cvtColor(out, gray, cv::COLOR_RGB2GRAY);
+    const double trees = cv::mean(gray(cv::Rect(200, 200, 400, 400)))[0], plain = cv::mean(gray(cv::Rect(house.x + 60, 200, 80, 400)))[0];
+    const std::string is = " (house " + std::to_string(plain) + ", trees " + std::to_string(trees) + ")";
+    check(plain > 165 && plain < 205 && trees < 36, "contrasty scene: bright house, dark trees" + is);
 }
 
 // A dim room as auto-exposure hands it over: a gray wall, a lamp and a shadow that light in the lens
@@ -347,6 +397,8 @@ int main() {
     checkMove();
     checkDarkBurst();
     checkDimRoom();
+    checkBlackFrame();
+    checkContrasty();
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;
 }

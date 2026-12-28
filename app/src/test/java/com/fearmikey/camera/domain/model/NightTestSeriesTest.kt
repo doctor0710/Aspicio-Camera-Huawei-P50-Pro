@@ -35,16 +35,16 @@ class NightTestSeriesTest {
 
     @Test
     fun series_changesOneThingAtATime() {
-        val steps = NightTestSeries.steps(0.125f, teleStep, 2f, autofocus = true, photoNoiseReduction = 1, noiseReductions = listOf(0, 1, 2), edges = listOf(0, 1, 2))
+        val steps = NightTestSeries.steps(0.125f, teleStep, 2f, autofocus = true, continuous = true, photoNoiseReduction = 1, noiseReductions = listOf(0, 1, 2))
         assertEquals(
-            List(7) { "focus" } + listOf("autofocus", "noise_reduction_off", "noise_reduction_fast", "noise_reduction_high_quality", "edge_fast", "short_exposure"),
+            listOf("continuous_autofocus") + List(7) { "focus" } + listOf("autofocus", "noise_reduction_off", "noise_reduction_fast", "short_exposure"),
             steps.map { it.label },
         )
         for (s in steps.filter { it.kind == NightTestSeries.Kind.PROCESSING || it.kind == NightTestSeries.Kind.SHORT }) assertEquals(0.125f, s.focus)
-        assertNull(steps.single { it.kind == NightTestSeries.Kind.AUTOFOCUS }.focus)
-        assertEquals(listOf("edge_fast"), steps.filter { it.edge != 0 }.map { it.label })
+        assertTrue(steps.filter { it.kind.searches }.let { s -> s.size == 2 && s.all { it.focus == null } })
+        assertTrue(steps.all { it.edge == 0 })
         // A fixed lens still answers what the noise reduction does.
-        val fixed = NightTestSeries.steps(0f, 1f, 0f, autofocus = true, photoNoiseReduction = 1, noiseReductions = listOf(1), edges = emptyList())
+        val fixed = NightTestSeries.steps(0f, 1f, 0f, autofocus = true, continuous = true, photoNoiseReduction = 1, noiseReductions = listOf(1))
         assertEquals(listOf("noise_reduction_fast", "short_exposure"), fixed.map { it.label })
         assertTrue(fixed.all { it.focus == null })
     }
@@ -85,14 +85,25 @@ class NightTestSeriesTest {
     @Test
     fun color_isForgottenWithTheLens() {
         val color = LensValue<String>()
+        // The first frames can still carry what belongs to the lens before, "settled" included.
+        fun changeTo(lens: String) = repeat(LensValue.STALE) { assertNull(color.update(lens, true) { "old" }) }
+        changeTo("2")
         assertEquals("a", color.update("2", true) { "a" })
         assertEquals("a", color.update("2", false) { "b" })
         // Zoomed in: the main lens's color doesn't fit the telephoto.
+        changeTo("4")
         assertNull(color.update("4", false) { "c" })
         assertEquals("d", color.update("4", true) { "d" })
-        assertNull(color.update("2", false) { "e" })
-        repeat(LensValue.PATIENCE - 2) { assertNull(color.update("2", false) { "f" }) }
-        assertEquals("g", color.update("2", false) { "g" })
-        assertEquals("g", color.update("2", false) { "h" })
+        repeat(LensValue.PATIENCE) { assertEquals("d", color.update("4", false) { "x" }) }
+    }
+
+    @Test
+    fun color_thatNeverSettlesIsTheNewest() {
+        val color = LensValue<String>()
+        repeat(LensValue.PATIENCE - 1) { assertNull(color.update("4", false) { "f" }) }
+        assertEquals("g", color.update("4", false) { "g" })
+        assertEquals("h", color.update("4", false) { "h" })
+        assertEquals("i", color.update("4", true) { "i" })
+        assertEquals("i", color.update("4", false) { "j" })
     }
 }

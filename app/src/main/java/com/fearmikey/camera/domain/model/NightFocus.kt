@@ -52,14 +52,59 @@ object NightFocus {
         return if (!tapped && last != null && last.fits() && last.lens == now.lens) last.distance else null
     }
 
+    /** Closer than this (diopters: 1 m) the viewfinder's focus needs the burst's own search to agree. */
+    private const val NEAR = 1f
+
     /**
-     * [metered]: when metering for the burst ended. [viewfinder]: the last time the viewfinder was
-     * in focus. Positions of different lenses can't be compared.
+     * [metered]: when metering for the burst ended. [viewfinder]: where the viewfinder was in focus a moment
+     * ago ([FocusMemory]). Positions of different lenses can't be compared.
+     * A search that failed and a viewfinder that claims something near don't go together: in a dark room the lens
+     * was sent to 40 cm that way, and the whole photo was blurred. The camera's own position is better then.
+     * [resting]: the lens's hyperfocal distance, sharp from a few meters to infinity on a main camera; better than
+     * wherever an unfinished search happens to be. Null when unknown.
      */
-    fun choose(metered: Reading, viewfinder: Reading?): Choice {
+    fun choose(metered: Reading, viewfinder: Reading?, resting: Float? = null): Choice {
         val usable = viewfinder != null && viewfinder.state == State.FOCUSED && viewfinder.distance != null &&
             abs(viewfinder.zoom - metered.zoom) < 0.02f * metered.zoom && viewfinder.lens == metered.lens
         val missed = metered.state == State.SEARCHING || metered.state == State.FAILED
-        return if (missed && usable) Choice(viewfinder!!.distance, true) else Choice(metered.distance, false)
+        return when {
+            !missed -> Choice(metered.distance, false)
+            usable && (metered.state == State.SEARCHING || viewfinder!!.distance!! <= NEAR) -> Choice(viewfinder!!.distance, true)
+            metered.state == State.SEARCHING && metered.distance != null && resting != null -> Choice(resting, false)
+            else -> Choice(metered.distance, false)
+        }
+    }
+}
+
+/**
+ * Where the viewfinder was in focus last, for as long as that says something about what it shows now: the phone
+ * may have been pointed elsewhere since. Written on the camera thread, read on others. Unit-tested.
+ */
+class FocusMemory {
+    private var focus: NightFocus.Reading? = null
+    private var focusNs = 0L
+    private var newestNs = 0L
+
+    /** A viewfinder frame taken at [timeNs]. */
+    @Synchronized
+    fun update(reading: NightFocus.Reading, timeNs: Long) {
+        newestNs = timeNs
+        if (reading.state == NightFocus.State.FOCUSED) {
+            focus = reading
+            focusNs = timeNs
+        }
+    }
+
+    /** Null when the newest frame is more than [MAX_AGE_NS] later than the focus. */
+    @Synchronized
+    fun recent(): NightFocus.Reading? = focus?.takeIf { newestNs - focusNs in 0..MAX_AGE_NS }
+
+    @Synchronized
+    fun clear() {
+        focus = null
+    }
+
+    companion object {
+        const val MAX_AGE_NS = 1_000_000_000L
     }
 }
