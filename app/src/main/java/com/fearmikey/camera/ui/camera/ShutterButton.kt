@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -137,6 +138,8 @@ fun ShutterButton(
 
     val stop = isRecording || isPanoramaCapturing || stopCapture
     val morphSpring = spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)
+    // A Night capture's stop square is there at once: letting go of the camera holds up the main thread
+    // right after the first frame, and the animation with it.
     val innerSize by animateDpAsState(
         when {
             isPanoramaCapturing -> PanoramaStopSize
@@ -145,11 +148,11 @@ fun ShutterButton(
             style.hasGlyphDisc -> GlyphDiscSize
             else -> DiscSize
         },
-        morphSpring, label = "shutterInnerSize"
+        if (stopCapture) snap() else morphSpring, label = "shutterInnerSize"
     )
     val squareness by animateFloatAsState(
         if (stop) 1f else 0f,
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        if (stopCapture) snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "shutterSquareness"
     )
     val innerColor by animateColorAsState(
@@ -169,8 +172,9 @@ fun ShutterButton(
         else spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
         label = "shutterPress"
     )
+    // After a Night capture's countdown the ring is full: go on from there, not from an empty one.
     val progressAnim by animateFloatAsState(
-        progress ?: 0f, spring(stiffness = Spring.StiffnessLow), label = "shutterProgress"
+        progress ?: if (stopCapture) 1f else 0f, spring(stiffness = Spring.StiffnessLow), label = "shutterProgress"
     )
     val busy = progress != null
     val innerAlpha by animateFloatAsState(if (busy) 0.45f else 1f, tween(200), label = "shutterBusy")

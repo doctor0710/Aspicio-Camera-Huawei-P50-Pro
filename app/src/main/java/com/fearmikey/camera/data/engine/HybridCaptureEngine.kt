@@ -2,6 +2,7 @@ package com.fearmikey.camera.data.engine
 
 import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
@@ -18,6 +19,7 @@ import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.UnderwaterColor
 import com.fearmikey.camera.domain.model.UserPreferences
 
 /**
@@ -97,11 +99,6 @@ class HybridCaptureEngine(
             if (shot != null) captureZoomBurst(shot, saved, onError) else cameraXProvider.capturePhoto(saved, onError)
             return
         }
-        // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
-        camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
-        // Release the device for direct Camera2 access, then always restore CameraX. The restart
-        // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
-        cameraXProvider.unbind()
         val done: (String) -> Unit = { uri ->
             onMain {
                 cameraXProvider.restore()
@@ -114,8 +111,46 @@ class HybridCaptureEngine(
                 onError(error)
             }
         }
-        camera2Provider.capture(pipeline, done, failed)
+        val start = {
+            // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
+            camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
+            // Night shoots with the viewfinder's focus (its exposure and colors came with expectHold).
+            camera2Provider.setViewfinderFocus(cameraXProvider.viewfinderFocus())
+            // Release the device for direct Camera2 access, then always restore CameraX. The restart
+            // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
+            cameraXProvider.unbind()
+            camera2Provider.capture(pipeline, done, failed)
+        }
+        // The countdown answers the touch, so its first frame goes ahead of the work on the camera.
+        if (pipeline.showsHoldStillUi) afterNextFrame(start) { onError(Exception("Camera closed")) } else start()
     }
+
+    /** Ends [afterNextFrame]'s wait without running it (the camera is being let go of). */
+    private var cancelWaiting: (() -> Unit)? = null
+
+    /** Runs [block] once what the UI has just changed is on its way to the display, 100 ms from now at the latest. */
+    private fun afterNextFrame(block: () -> Unit, onCanceled: () -> Unit) {
+        var waiting = true
+        val run = Runnable {
+            if (waiting) {
+                waiting = false
+                cancelWaiting = null
+                block()
+            }
+        }
+        cancelWaiting = {
+            waiting = false
+            cancelWaiting = null
+            onCanceled()
+        }
+        val choreographer = Choreographer.getInstance()
+        // The new state reaches the UI in this frame or the next one, and is drawn at its end.
+        choreographer.postFrameCallback { choreographer.postFrameCallback { mainHandler.post(run) } }
+        mainHandler.postDelayed(run, FIRST_FRAME_TIMEOUT_MS)
+    }
+
+    override fun expectHold(touchNs: Long): com.fearmikey.camera.domain.model.CaptureStage? =
+        camera2Provider.expectHold(touchNs, cameraXProvider.viewfinderReading)
 
     /**
      * Underwater mode on a camera that can't do it itself (CaptureEngine.underwaterInCamera):
@@ -124,7 +159,7 @@ class HybridCaptureEngine(
      * unbind CameraX.
      */
     private fun withUnderwaterFallback(onSuccess: (String) -> Unit): (String) -> Unit {
-        if (!currentPrefs.underwater || cameraXProvider.underwaterInCamera()) return onSuccess
+        if (!UnderwaterColor.correctsSavedPhoto(currentPrefs.underwater, cameraXProvider.underwaterInCamera())) return onSuccess
         return { uri -> cameraXProvider.restoreUnderwaterPhoto(uri, onSuccess) }
     }
 
@@ -182,6 +217,7 @@ class HybridCaptureEngine(
     }
 
     override fun unbind() {
+        cancelWaiting?.invoke()
         cameraXProvider.unbind()
         camera2Provider.unbind()
         slowMoActive = false
@@ -409,6 +445,10 @@ class HybridCaptureEngine(
         camera2Provider.setOnCaptureStageListener { stage -> onMain { listener(stage) } }
     }
 
+    override fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit) {
+        camera2Provider.setOnNightPreviewListener(isShown) { bitmap -> onMain { listener(bitmap) } }
+    }
+
     // Only Camera2 runs multi-frame bursts.
     override fun finishCaptureEarly() = camera2Provider.finishCaptureEarly()
 
@@ -441,4 +481,8 @@ class HybridCaptureEngine(
 
     override fun saveDocument(page: android.graphics.Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =
         cameraXProvider.saveDocument(page, onSuccess, onError)
+
+    private companion object {
+        const val FIRST_FRAME_TIMEOUT_MS = 100L
+    }
 }

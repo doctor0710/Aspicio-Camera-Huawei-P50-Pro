@@ -96,6 +96,7 @@ enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, UNDERWATER, PALM_TIMER,
     SCAN_CODES, DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, PORTRAIT_ORIGINAL,
     PORTRAIT_DEPTH, AUDIO, HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE, WHATS_NEW,
+    NIGHT_TEST_DATA,
 }
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
@@ -215,6 +216,7 @@ class SettingsActivity : ComponentActivity() {
                                     repository.updateWhatsNewNotifications(value)
                                     if (value) allowWhatsNewNotifications()
                                 }
+                                SettingToggle.NIGHT_TEST_DATA -> repository.updateNightTestData(value)
                             }
                         }
                     },
@@ -376,7 +378,7 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.ColorLens, "Rich color", if (photoColor.richColor) "Save HDR, Night, Long exposure and RAW + JPEG photos in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB." else "Not available: this camera doesn't offer Display P3 photos (needs Android 14 or newer).", prefs.richColor && photoColor.richColor, enabled = photoColor.richColor, onCheckedChange = { toggle(SettingToggle.RICH_COLOR, it) })
                 SettingsItem(Icons.Outlined.NightsStay, "Low-light suggestions", "Offer Night mode when the scene is dark", prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
                 SettingsItem(Icons.Outlined.Portrait, "Keep original portraits", "Also save Portrait photos without the background blur", prefs.portraitKeepOriginal, onCheckedChange = { toggle(SettingToggle.PORTRAIT_ORIGINAL, it) })
-                SettingsItem(Icons.Outlined.Layers, "Save depth for other apps", if (prefs.limits.portraitDepth == FeatureLevel.OFF) "Not available: measuring depth needs more memory than this phone has. Portrait blurs the background evenly." else "Portrait photos also carry a depth map and the photo without blur, so gallery apps that read depth photos can change the blur later. Portrait files get about twice as big.", prefs.portraitSaveDepthActive, enabled = prefs.limits.portraitDepth != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
+                SettingsItem(Icons.Outlined.Layers, "Editable blur", if (prefs.limits.portraitDepth == FeatureLevel.OFF) "Not available: measuring depth needs more memory than this phone has. Portrait blurs the background evenly." else "Portrait photos also carry the photo without blur and a depth map, so the blur can be changed or removed later, for example in Google Photos (Edit > Tools > Blur). Portrait files get about twice as big.", prefs.portraitSaveDepthActive, enabled = prefs.limits.portraitDepth != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
                 SettingsItem(Icons.Outlined.AutoAwesome, "Zoom Enhance", if (zoomEnhanceOffered) "Also save an AI-upscaled copy of photos zoomed in far past a lens, where the camera only stretches a small crop of the sensor (e.g. 4x and up on the main camera). Made on the phone in the background; takes several seconds. 12 MP photos, rear camera." else "Not offered: this phone did not pass the setup's test of AI upscaling (Advanced > Run setup again tests it once more).", prefs.zoomEnhanceActive, enabled = zoomEnhanceOffered, onCheckedChange = { toggle(SettingToggle.ZOOM_ENHANCE, it) })
                 SettingsItem(Icons.Outlined.Tune, "Zoom Enhance detail", zoomDetailDescription(prefs.zoomEnhanceDetail, autoDetail), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DETAIL })
                 SettingsItem(Icons.Outlined.Grain, "Zoom Enhance noise reduction", zoomDenoiseDescription(prefs.zoomEnhanceDenoise), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DENOISE })
@@ -420,6 +422,9 @@ fun SettingsList(
                     onCheckedChange = { toggle(SettingToggle.WHATS_NEW, it) },
                 )
                 SettingsItem(Icons.Outlined.RestartAlt, "Run setup again", "Permissions, the power button shortcut and the test of what this phone can do", onClick = actions.onRunSetup)
+                if (BuildConfig.DEBUG) {
+                    SettingsItem(Icons.Outlined.BugReport, "Save Night test data", "Test builds only. Each Night shot also saves its frames, camera data and the photo as a zip (up to about 80 MB) in Download/Aspicio. After the photo it takes about 12 test pictures with other focus and noise settings: keep the phone still until \"Processing\" shows. No location.", prefs.nightTestData, onCheckedChange = { toggle(SettingToggle.NIGHT_TEST_DATA, it) })
+                }
             }
         }
 
