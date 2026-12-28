@@ -106,6 +106,8 @@ class CameraXProvider(
     @Volatile private var activeRecording: Recording? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var gestureAnalyzer: GestureAnalyzer? = null
+    /** The bound scanner (it owns a thread: close it when replaced). Main thread. */
+    private var codeAnalyzer: CodeScanAnalyzer? = null
     /** The bound Portrait viewfinder analyzer (it owns threads: close it when replaced). */
     private var portraitAnalyzer: PortraitFaceAnalyzer? = null
     private var gestureTriggerEnabled: Boolean = false
@@ -490,6 +492,8 @@ class CameraXProvider(
         val wantDocuments = spec.documents
         documentListener?.let { l -> mainExecutor.execute { l(DocumentFrame.EMPTY) } }
         // A new analyzer starts with an empty "recent codes" set, so clear the UI too.
+        codeAnalyzer?.close()
+        codeAnalyzer = null
         codeScanListener?.let { l -> mainExecutor.execute { l(CodeScanFrame.EMPTY) } }
         // The old Portrait analyzer has its own threads: stop them before clearing the UI, so
         // a frame still in the works cannot reappear after the clear.
@@ -509,9 +513,12 @@ class CameraXProvider(
                 ) { result -> gestureListener?.invoke(result) }
             } else null
             gestureAnalyzer = gesture
-            val codes = if (wantCodes) CodeScanAnalyzer { frame ->
-                mainExecutor.execute { codeScanListener?.invoke(frame) }
-            } else null
+            var codes: CodeScanAnalyzer? = null
+            if (wantCodes) codes = CodeScanAnalyzer { frame ->
+                // Not from one that was replaced while it was still reading a frame.
+                mainExecutor.execute { if (codeAnalyzer === codes) codeScanListener?.invoke(frame) }
+            }
+            codeAnalyzer = codes
             val portraitFaces = if (wantPortraitFaces) PortraitFaceAnalyzer(
                 deviceRotation = ::analysisDeviceRotation,
                 // Live blur preview with the capture's own network and the current aperture.
@@ -2474,6 +2481,8 @@ class CameraXProvider(
         boundUseCases = emptyList()
         portraitAnalyzer?.close()
         portraitAnalyzer = null
+        codeAnalyzer?.close()
+        codeAnalyzer = null
         cancelPanorama()
     }
 

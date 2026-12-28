@@ -25,7 +25,7 @@ class BarcodeAgreement {
 
     companion object {
         const val NEEDED = 2
-        /** Frames are read about 7 times a second, and a real barcode is missed now and then. */
-        const val WITHIN_MS = 1000L
+        /** A real barcode is missed now and then, more often than not when it is small or the hand shakes. */
+        const val WITHIN_MS = 2000L
     }
 }

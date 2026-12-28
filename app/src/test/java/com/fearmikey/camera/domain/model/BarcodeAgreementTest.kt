@@ -30,8 +30,8 @@ class BarcodeAgreementTest {
         val a = BarcodeAgreement()
         val code = listOf(ean("036000291452"))
         a.filter(code, 0)
-        assertEquals(nothing, a.filter(code, 1500))
-        assertEquals(code, a.filter(code, 1630))
+        assertEquals(nothing, a.filter(code, 2500))
+        assertEquals(code, a.filter(code, 2630))
     }
 
     @Test

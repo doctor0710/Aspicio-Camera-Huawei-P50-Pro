@@ -1,12 +1,19 @@
 package com.fearmikey.camera.data.engine.analysis
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.os.SystemClock
+import android.util.Log
 import androidx.camera.core.ImageProxy
 import androidx.camera.view.TransformExperimental
 import androidx.camera.view.transform.ImageProxyTransformFactory
 import androidx.camera.view.transform.OutputTransform
 import com.fearmikey.camera.domain.model.BarcodeAgreement
+import com.fearmikey.camera.domain.model.ScanArea
 import com.fearmikey.camera.domain.model.ScannedCode
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One live-scan update.
@@ -31,18 +38,29 @@ class CodeScanFrame(
 }
 
 /**
- * Live QR/barcode scanning on CameraX analysis frames. Decodes every [FRAME_SKIP]th frame,
- * keeps codes "recent" for [CLEAR_AFTER_MS] after they were last seen, and reports a
- * [CodeScanFrame] whenever something is in view or the recent set changes.
+ * Live QR/barcode scanning on CameraX analysis frames. Frames are decoded on a thread of its own, the newest
+ * one whenever the last is done: on the analysis thread the palm timer's networks held it up. Small codes need
+ * every pixel, so nothing is scaled down, and every other frame is read as an enlarged [ScanArea] of its middle.
+ * Keeps codes "recent" for [CLEAR_AFTER_MS] after they were last seen, and reports a
+ * [CodeScanFrame] whenever something is in view or the recent set changes. [close] it when done.
  */
 @androidx.annotation.OptIn(TransformExperimental::class)
-class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) {
+class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) : AutoCloseable {
     private class Tracked(var code: ScannedCode, var lastSeen: Long)
 
+    /** An upright frame and what its results need. */
+    private class Job(val bitmap: Bitmap, val transform: OutputTransform?, val width: Int, val height: Int)
+
+    // Worker thread only.
     private val agreement = BarcodeAgreement()
     private val recent = LinkedHashMap<String, Tracked>()
-    private var frameCounter = 0
     private var hadCodesInView = false
+    private var closeUp = false
+
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "CodeScan") }
+    private val busy = AtomicBoolean(false)
+    @Volatile private var closed = false
+    private var lastStart = 0L
 
     // Analysis rotation is fixed per binding, so the frame->sensor transform is cached.
     private val transformFactory = ImageProxyTransformFactory().apply {
@@ -52,21 +70,43 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) {
     private var cachedTransform: OutputTransform? = null
     private var cachedKey = 0L
 
+    /** Analysis thread. Only copies the frame. */
     fun processFrame(image: ImageProxy) {
-        frameCounter++
-        if (frameCounter % FRAME_SKIP != 0) return
         val now = SystemClock.elapsedRealtime()
-        val bitmap = try {
-            image.toUprightBitmap(MAX_SIDE)
+        if (closed || now - lastStart < MIN_INTERVAL_MS || !busy.compareAndSet(false, true)) return
+        lastStart = now
+        val job = try {
+            val rotation = image.imageInfo.rotationDegrees
+            val rotated = rotation % 180 != 0
+            Job(
+                image.toUprightBitmap(MAX_SIDE), transformFor(image, rotation),
+                if (rotated) image.height else image.width, if (rotated) image.width else image.height,
+            )
         } catch (e: Exception) {
+            busy.set(false)
             return
         }
-        val found = try {
-            agreement.filter(CodeDecoder.decode(bitmap), now)
-        } finally {
-            bitmap.recycle()
+        try {
+            worker.execute {
+                try {
+                    if (!closed) scan(job)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Scan failed: ${e.message}")
+                } finally {
+                    job.bitmap.recycle()
+                    busy.set(false)
+                }
+            }
+        } catch (e: RejectedExecutionException) { // closed meanwhile
+            job.bitmap.recycle()
         }
+    }
 
+    private fun scan(job: Job) {
+        val now = SystemClock.elapsedRealtime()
+        // What just worked goes on working: changing over would make the outline flicker.
+        if (!hadCodesInView) closeUp = !closeUp
+        val found = agreement.filter(if (closeUp) decodeCloseUp(job.bitmap) else CodeDecoder.decode(job.bitmap), now)
         for (code in found) {
             val tracked = recent[code.text]
             if (tracked != null) {
@@ -80,18 +120,34 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) {
         // Nothing visible now or before and nothing expired: no update needed.
         if (found.isEmpty() && !hadCodesInView && !expired) return
         hadCodesInView = found.isNotEmpty()
-
-        val rotation = image.imageInfo.rotationDegrees
-        val rotated = rotation % 180 != 0
+        if (closed) return
         onUpdate(
             CodeScanFrame(
                 codes = recent.values.map { it.code },
                 inView = found.mapTo(HashSet()) { it.text },
-                transform = transformFor(image, rotation),
-                frameWidth = if (rotated) image.height else image.width,
-                frameHeight = if (rotated) image.width else image.height,
+                transform = job.transform,
+                frameWidth = job.width,
+                frameHeight = job.height,
             )
         )
+    }
+
+    /** Codes in the enlarged middle of [frame], with corners in the whole frame. */
+    private fun decodeCloseUp(frame: Bitmap): List<ScannedCode> {
+        val area = ScanArea.middle(frame.width, frame.height)
+        val enlarge = Matrix().apply { setScale(ScanArea.ENLARGE, ScanArea.ENLARGE) }
+        val middle = Bitmap.createBitmap(frame, area.left, area.top, area.width, area.height, enlarge, true)
+        return try {
+            CodeDecoder.decode(middle).map { it.copy(corners = area.toFrame(it.corners)) }
+        } finally {
+            if (middle !== frame) middle.recycle()
+        }
+    }
+
+    /** No more updates, except one that is being delivered right now. */
+    override fun close() {
+        closed = true
+        worker.shutdown()
     }
 
     private fun transformFor(image: ImageProxy, rotation: Int): OutputTransform? {
@@ -108,8 +164,11 @@ class CodeScanAnalyzer(private val onUpdate: (CodeScanFrame) -> Unit) {
     }
 
     private companion object {
-        const val FRAME_SKIP = 4
-        const val MAX_SIDE = 1024
+        const val TAG = "CodeScanAnalyzer"
+        /** Rests a fast phone; a slow one takes longer per frame anyway. */
+        const val MIN_INTERVAL_MS = 100L
+        /** The whole analysis frame (1280 x 720); only a camera without that size gets scaled. */
+        const val MAX_SIDE = 1280
         const val CLEAR_AFTER_MS = 4000L
     }
 }
