@@ -112,6 +112,8 @@ data class CameraUiState(
     val preferencesLoaded: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val isFrontCamera: Boolean = false,
+    /** There is another camera to flip to (CameraFacings); false until the first bind has asked. */
+    val canFlipCamera: Boolean = false,
     /** Exposure compensation in device steps (see capabilities.exposureStep). */
     val exposureIndex: Int = 0,
     /** Scene is dark: offer to switch to Night mode. */
@@ -120,6 +122,8 @@ data class CameraUiState(
     val isLowLight: Boolean = false,
     /** Pipeline of the capture in progress, snapshotted at the shutter press; null when idle. */
     val capturePipeline: CapturePipeline? = null,
+    /** Counts the captures, so that one can be told from the next. */
+    val captureNumber: Int = 0,
     /** QR codes/barcodes seen in the last few seconds (minus dismissed ones), first-seen order. */
     val scannedCodes: List<ScannedCode> = emptyList(),
     /** Codes shown in the result sheet (live scan snapshot or a picked image), null when closed. */
@@ -177,9 +181,13 @@ data class CameraUiState(
     val isHoldStillCapture: Boolean
         get() = isProcessing && capturePipeline?.showsHoldStillUi == true
 
+    /** Number of the running hold-still capture, null while there is none (ViewfinderCover). */
+    val holdStillCapture: Int?
+        get() = captureNumber.takeIf { isHoldStillCapture }
+
     /** The shutter is a stop button: the hold-still capture can still be finished early. */
     val canFinishCaptureEarly: Boolean
-        get() = isHoldStillCapture && captureStage?.phase != CapturePhase.PROCESSING
+        get() = isHoldStillCapture && captureStage?.phase?.exposed != true
 
     /** A slow multi-frame capture holds the camera: no mode changes, Back is swallowed. */
     val isSlowCapture: Boolean

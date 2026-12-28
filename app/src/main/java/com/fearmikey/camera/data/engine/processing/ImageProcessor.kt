@@ -88,8 +88,8 @@ class ImageProcessor(
         gpuProcessor.performPixelBinning(imageProxy, imageProxy.imageInfo.rotationDegrees, maxDecodePixels)
     }
 
-    fun createNightStacker(width: Int, height: Int, longExposure: Boolean = false): NightStacker =
-        NightStacker(width, height, longExposure)
+    fun createNightStacker(width: Int, height: Int, longExposure: Boolean = false, zoom: Float = 1f): NightStacker =
+        NightStacker(width, height, longExposure, zoom)
 
     /**
      * Aligns and fuses an exposure bracket (any order) into a single image using
@@ -126,7 +126,7 @@ class ImageProcessor(
      * Applies portrait background blur around [faces] (from [findPortraitFaces]) at [strength]
      * (1.0 ~ f/2.8, see PortraitAperture); [focus] is a held tap (normalized in [baseBitmap]),
      * which picks the subject when there is no face. The result's bitmap may be [baseBitmap]
-     * itself (modified in place). [depthOut] receives the depth used ("Save depth for other apps").
+     * itself (modified in place). [depthOut] receives the depth used ("Editable blur").
      */
     fun processPortrait(
         baseBitmap: Bitmap,

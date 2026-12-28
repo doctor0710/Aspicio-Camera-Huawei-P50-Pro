@@ -10,7 +10,7 @@ add_library(panorama_engine SHARED
         FaceNet.cpp
         HandLandmarks.cpp
         HdrFusion.cpp
-        NightMerge.cpp
+        NightPipeline.cpp NightMerge.cpp NightAlign.cpp NightDenoise.cpp
         OnnxPin.cpp
         PalmDetector.cpp
         PalmHeuristic.cpp
@@ -22,6 +22,7 @@ add_library(panorama_engine SHARED
         ScanEngine.cpp
         panorama_jni.cpp
         vision_jni.cpp
+        YuvDecode.cpp
         ZoomBurst.cpp
         ZoomEnhanceNet.cpp)
 

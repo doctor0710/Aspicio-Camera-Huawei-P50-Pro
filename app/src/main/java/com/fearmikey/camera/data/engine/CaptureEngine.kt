@@ -12,6 +12,7 @@ import androidx.camera.core.MeteringPoint
 import com.fearmikey.camera.domain.model.AstroCapabilities
 import com.fearmikey.camera.domain.model.AstroConfig
 import com.fearmikey.camera.domain.model.AstroEvent
+import com.fearmikey.camera.domain.model.CameraFacings
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CaptureStage
 import com.fearmikey.camera.domain.model.ProConfig
@@ -133,6 +134,15 @@ interface CaptureEngine {
     /** Invoked on the main thread whenever a camera finishes binding (capabilities are then valid). */
     fun setOnCameraReadyListener(listener: () -> Unit)
 
+    /** The cameras that can be opened right now; null while that isn't known (CameraX still starting, camera service down). */
+    fun cameraFacings(): CameraFacings? = null
+
+    /**
+     * Invoked on the main thread at the start of every bind with [cameraFacings]. Binding another
+     * camera from it replaces the bind that is starting.
+     */
+    fun setOnCameraFacingsListener(listener: (CameraFacings) -> Unit) = Unit
+
     /** Exposure compensation in device steps (see CameraHardwareCapabilities.exposureRange). */
     fun setExposureCompensation(index: Int)
 
@@ -152,6 +162,20 @@ interface CaptureEngine {
      * frames arrive), then processing. Other captures report nothing.
      */
     fun setOnCaptureStageListener(listener: (CaptureStage) -> Unit)
+
+    /**
+     * Called at the touch, right before [capturePhoto], when that will run a hold-still capture:
+     * how long the phone will have to be held still, for the countdown's first frame (the stages
+     * reported later refine it). [touchNs]: System.nanoTime of the touch. Null when unknown.
+     */
+    fun expectHold(touchNs: Long): CaptureStage?
+
+    /**
+     * Night only: the merge so far (main thread), small, upright in portrait and not mirrored,
+     * as frames join it (NightPreviewPacer: fewer on slow phones). The viewfinder shows it instead
+     * of the raw dark frames. Not rendered while [isShown] (any thread) says that nothing shows it.
+     */
+    fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit)
 
     /**
      * Ends the frame burst of the running multi-frame capture now and merges what it has (a
