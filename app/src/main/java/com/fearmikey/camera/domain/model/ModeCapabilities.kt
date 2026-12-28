@@ -79,6 +79,8 @@ data class ModeCapabilities(
     val supportsTimer: Boolean,
     /** Holding the shutter records (QuickTake in Photo/Portrait, hold-to-record in Video). */
     val supportsQuickTake: Boolean,
+    /** Sliding left from the shutter takes photos until it is let go (plain photos, whatever the pipeline is). */
+    val supportsBurst: Boolean,
     /** A still can be grabbed while recording. */
     val supportsVideoSnapshot: Boolean,
     /** Manual ISO / shutter / focus / white balance are honored by this capture path. */
@@ -167,6 +169,7 @@ data class ModeCapabilities(
                 showsMacro = rear && (mode == CameraMode.PHOTO || mode == CameraMode.PORTRAIT),
                 supportsTimer = !CameraModes.isVideo(mode) && mode != CameraMode.PANORAMA,
                 supportsQuickTake = mode == CameraMode.PHOTO || mode == CameraMode.PORTRAIT || mode == CameraMode.VIDEO,
+                supportsBurst = mode == CameraMode.PHOTO,
                 supportsVideoSnapshot = mode == CameraMode.VIDEO && !camera2Recording,
                 supportsManualControls = staticPipeline in MANUAL_PIPELINES && !camera2Recording,
                 offersAdjustments = staticPipeline in MANUAL_PIPELINES ||

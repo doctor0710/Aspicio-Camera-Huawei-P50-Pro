@@ -3170,6 +3170,10 @@ class Camera2Provider(
     /** Bursts are routed by HybridCaptureEngine (it calls [captureZoomBurst]). */
     override fun plansZoomBurst(): Boolean = false
 
+    override fun startBurst(onTaken: (Int) -> Unit, onEnd: (lastUri: String?, saved: Int, failed: Int) -> Unit) = onEnd(null, 0, 0) // CameraX only
+
+    override fun stopBurst() = Unit
+
     override fun startPanorama(onSuccess: () -> Unit, onError: (Exception) -> Unit) {
         onError(UnsupportedOperationException("Panorama not supported in Camera2Provider"))
     }

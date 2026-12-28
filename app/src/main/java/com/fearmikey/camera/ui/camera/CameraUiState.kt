@@ -122,6 +122,8 @@ data class CameraUiState(
     val isLowLight: Boolean = false,
     /** Pipeline of the capture in progress, snapshotted at the shutter press; null when idle. */
     val capturePipeline: CapturePipeline? = null,
+    /** Photos taken by the running burst; null when there is none. */
+    val burstCount: Int? = null,
     /** Counts the captures, so that one can be told from the next. */
     val captureNumber: Int = 0,
     /** QR codes/barcodes seen in the last few seconds (minus dismissed ones), first-seen order. */
@@ -189,9 +191,9 @@ data class CameraUiState(
     val canFinishCaptureEarly: Boolean
         get() = isHoldStillCapture && captureStage?.phase?.exposed != true
 
-    /** A slow multi-frame capture holds the camera: no mode changes, Back is swallowed. */
+    /** A slow multi-frame capture or a burst holds the camera: no mode changes, Back is swallowed. */
     val isSlowCapture: Boolean
-        get() = showsProcessingOverlay || isHoldStillCapture
+        get() = showsProcessingOverlay || isHoldStillCapture || burstCount != null
 }
 
 /** Which page of the scan review is showing. */

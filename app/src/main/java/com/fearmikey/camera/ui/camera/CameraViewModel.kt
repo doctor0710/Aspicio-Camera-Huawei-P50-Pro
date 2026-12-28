@@ -477,6 +477,8 @@ class CameraViewModel(
     fun onPause() {
         sensorManager?.unregisterListener(this)
         if (_uiState.value.isRecording) stopVideo()
+        burstLeft = true
+        captureEngine.stopBurst()
         cancelTimer()
         // The camera closes in the background and reopens on continuous autofocus.
         releaseFocus()
@@ -1408,6 +1410,39 @@ class CameraViewModel(
         recordingTimerJob = null
         secondsRecorded = 0
     }
+
+    /** The app was left during the burst: CameraX reports the last photo as failed then, although it is saved. */
+    private var burstLeft = false
+
+    /** The shutter was slid to the left: photos until [burstStop] (the self-timer doesn't apply). */
+    fun burstStart() {
+        val state = _uiState.value
+        if (state.isRecording || state.isProcessing || timerJob != null || !state.modeCaps.supportsBurst) return
+        burstLeft = false
+        _uiState.update { it.copy(isProcessing = true, burstCount = 0) }
+        captureEngine.startBurst(
+            onTaken = { count ->
+                captureEngine.playShutterSound()
+                _uiState.update { it.copy(burstCount = count) }
+            },
+            onEnd = { lastUri, saved, failed ->
+                _uiState.update {
+                    it.copy(isProcessing = false, burstCount = null, lastCapturedUri = lastUri?.toUri() ?: it.lastCapturedUri)
+                }
+                when {
+                    burstLeft -> Unit
+                    saved == 0 -> showMessage("Burst failed")
+                    failed > 0 -> showMessage("$saved photos saved, $failed failed")
+                }
+                viewModelScope.launch {
+                    delay(500.milliseconds)
+                    refreshThumbnail()
+                }
+            },
+        )
+    }
+
+    fun burstStop() = captureEngine.stopBurst()
 
     fun quickTakeStart() {
         val state = _uiState.value

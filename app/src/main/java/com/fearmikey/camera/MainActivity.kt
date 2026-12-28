@@ -886,6 +886,8 @@ fun CameraScreen(
                 onVideoSnapshot = { viewModel.takePhotoDuringVideo() },
                 onQuickTakeStart = { viewModel.quickTakeStart() },
                 onQuickTakeStop = { viewModel.quickTakeStop() },
+                onBurstStart = if (caps.supportsBurst) viewModel::burstStart else null,
+                onBurstStop = viewModel::burstStop,
                 onThumbnailClick = {
                     viewModel.uiState.value.lastCapturedUri?.let { uri ->
                         openOutside(
@@ -1105,6 +1107,15 @@ fun CameraScreen(
                     processing = nightProcessing,
                     motionFlow = viewModel.captureMotion,
                     testSeries = nightTestSeries,
+                )
+            }
+
+            uiState.burstCount?.let { count ->
+                com.fearmikey.camera.ui.camera.BurstCounterPill(
+                    count = count,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = systemBarsPadding.calculateTopPadding() + com.fearmikey.camera.ui.camera.TopBarHeight + 8.dp)
                 )
             }
 
@@ -2239,6 +2250,9 @@ fun CameraControls(
     onVideoSnapshot: () -> Unit,
     onQuickTakeStart: () -> Unit,
     onQuickTakeStop: () -> Unit,
+    /** Sliding left from the shutter; null where there is no burst. */
+    onBurstStart: (() -> Unit)? = null,
+    onBurstStop: () -> Unit = {},
     onThumbnailClick: () -> Unit,
     /** There is another camera; without one the right button only shows for the snapshot while recording. */
     canFlipCamera: Boolean = true,
@@ -2343,6 +2357,8 @@ fun CameraControls(
                     // Hold = QuickTake in Photo/Portrait, hold-to-record in Video; elsewhere a tap.
                     onLongPressStart = if (supportsQuickTake) onQuickTakeStart else null,
                     onLongPressEnd = onQuickTakeStop,
+                    onBurstStart = onBurstStart,
+                    onBurstEnd = onBurstStop,
                 )
                 // No pointer input, so taps still reach the shutter underneath.
                 androidx.compose.animation.AnimatedVisibility(
