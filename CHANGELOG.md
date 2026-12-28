@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- White face boxes no longer appear on doorways, lamps, steering wheels and other things that aren't faces. The camera's own face detection reports those, so a face now has to be confirmed by a small face detection network (YuNet, on the device) before it is marked. The palm timer and Portrait use it too, instead of Android's old detector.
 - On devices with only one camera, the switch-camera button is gone; tapping it left a frozen, blurred picture. A device with only a front camera now opens that one. If the missing camera turns up later, restart the app to get the button back.
 ### Added
 

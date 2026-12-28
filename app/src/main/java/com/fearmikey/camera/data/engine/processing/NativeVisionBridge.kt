@@ -92,6 +92,14 @@ object NativeVisionBridge {
     // Frees all of Portrait's networks; waits for a run in progress (not on the main thread).
     external fun nativeUnloadPortraitModels()
 
+    // Face detection (FaceNet.cpp, OpenCV DNN): [model] is face_detection_yunet_2023mar.onnx's content
+    // in a direct buffer. Loaded once per process; use it through FaceLocator.
+    external fun nativeLoadFaceModel(model: ByteBuffer): Boolean
+
+    // Faces in the upright [bitmap] (ARGB_8888), searched at [maxSide] px: per face the box x y w h,
+    // the middle of the eyes x y (pixels of [bitmap]) and the score. Null after an error.
+    external fun nativeDetectFaces(bitmap: Bitmap, maxSide: Int, minScore: Float): FloatArray?
+
     // The palm timer's palm detection network (PalmDetector.cpp, ONNX Runtime): [model] is
     // palm_detection_full.onnx's content in a direct buffer. Loaded once per process.
     external fun nativeLoadPalmModel(model: ByteBuffer): Boolean

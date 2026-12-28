@@ -14,6 +14,7 @@
 #include <opencv2/photo.hpp>
 #include <opencv2/objdetect.hpp>
 
+#include "FaceNet.hpp"
 #include "HandLandmarks.hpp"
 #include "HdrFusion.hpp"
 #include "NightPipeline.hpp"
@@ -694,6 +695,36 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
 
 // The palm detection model ([model] = the ONNX file's content in a direct buffer; ONNX Runtime
 // copies what it keeps).
+JNIEXPORT jboolean JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadFaceModel(
+        JNIEnv* env, jobject, jobject model) {
+    const void* bytes = model ? env->GetDirectBufferAddress(model) : nullptr;
+    const jlong size = bytes ? env->GetDirectBufferCapacity(model) : 0;
+    const bool ok = size > 0 && face::loadModel(static_cast<const char*>(bytes), static_cast<size_t>(size));
+    if (!ok) LOGE("Face detection model failed to load (%lld bytes)", static_cast<long long>(size));
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+/** {box x, y, width, height, eyes' middle x, y, score} per face, in pixels of [bitmap]; null after an error. */
+JNIEXPORT jfloatArray JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetectFaces(
+        JNIEnv* env, jobject, jobject bitmap, jint maxSide, jfloat minScore) {
+    LockedBitmap bmp(env, bitmap);
+    if (!bmp.ok()) return nullptr;
+    try {
+        std::vector<jfloat> values;
+        for (const face::Face& f : face::detect(bmp.mat(), maxSide, minScore)) {
+            values.insert(values.end(), {f.box.x, f.box.y, f.box.width, f.box.height, f.eyes.x, f.eyes.y, f.score});
+        }
+        jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
+        if (out) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
+        return out;
+    } catch (const std::exception& e) {
+        LOGE("Face detection failed: %s", e.what());
+        return nullptr;
+    }
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadPalmModel(
         JNIEnv* env, jobject, jobject model) {

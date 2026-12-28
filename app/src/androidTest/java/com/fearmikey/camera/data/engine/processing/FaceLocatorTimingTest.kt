@@ -12,8 +12,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Times the framework face detector the palm timer and Portrait run on the analysis thread
- * (FaceLocator, android.media.FaceDetector) at the sizes they use, on a busy synthetic frame
+ * Times the face detector the palm timer and Portrait run on the analysis thread
+ * (FaceLocator, the YuNet network) at the sizes they use, on a busy synthetic frame
  * without faces (the common case while the palm timer waits). Logs "FaceLocator timing: ..."
  * (tag FaceLocatorTiming); the viewfinder's box latency includes this time.
  */
@@ -45,6 +45,10 @@ class FaceLocatorTimingTest {
 
     @Test
     fun faceLocatorCost() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val model = readAssetDirect(context, FaceLocator.MODEL_ASSET)
+        assertTrue("the model loads", NativeVisionBridge.nativeLoadFaceModel(model))
+        FaceLocator.useModel { model }
         val frame = scene(960, 1280)
         val near = time(frame, 480)
         val far = time(frame, 960, runs = 4)

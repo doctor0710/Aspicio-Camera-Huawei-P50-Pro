@@ -7,6 +7,7 @@ project("panorama_engine")
 find_package(OpenCV REQUIRED CONFIG)
 
 add_library(panorama_engine SHARED
+        FaceNet.cpp
         HandLandmarks.cpp
         HdrFusion.cpp
         NightPipeline.cpp NightMerge.cpp NightAlign.cpp NightDenoise.cpp
