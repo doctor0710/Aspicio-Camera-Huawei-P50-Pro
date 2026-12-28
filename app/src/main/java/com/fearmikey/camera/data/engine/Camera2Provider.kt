@@ -2584,7 +2584,7 @@ class Camera2Provider(
                     info.isEncoder && info.supportedTypes.any { it.equals(HEVC_MIME, ignoreCase = true) } &&
                         runCatching {
                             info.getCapabilitiesForType(HEVC_MIME).videoCapabilities
-                                .areSizeAndRateSupported(size.width, size.height, fps.toDouble())
+                                ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) == true
                         }.getOrDefault(false)
                 }
             } catch (e: Exception) {

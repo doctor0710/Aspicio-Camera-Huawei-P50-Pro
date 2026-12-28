@@ -82,7 +82,8 @@ All runtime dependencies are free software:
 
 | Dependency | License |
 |---|---|
-| AndroidX (Compose, CameraX, DataStore, Lifecycle) | Apache-2.0 |
+| AndroidX (Compose, CameraX, DataStore, Lifecycle, Media3) | Apache-2.0 |
+| Guava, Dagger (used by CameraX) | Apache-2.0 |
 | OpenCV 4.12 (`org.opencv:opencv`, Maven Central) | Apache-2.0 |
 | ZXing 3.6 (`com.google.zxing:core`, Maven Central) | Apache-2.0 |
 | ONNX Runtime 1.32 (`com.microsoft.onnxruntime:onnxruntime-android`, Maven Central; native library only) | MIT |

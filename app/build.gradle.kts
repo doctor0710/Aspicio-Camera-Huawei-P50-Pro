@@ -1,7 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
 
 // Optional per-ABI builds (e.g. for F-Droid): ./gradlew assembleRelease -PabiFilter=arm64-v8a
@@ -14,7 +14,7 @@ val abiFilter: String? = providers.gradleProperty("abiFilter").orNull?.also {
 
 android {
     namespace = "com.fearmikey.camera"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.fearmikey.camera"
@@ -50,9 +50,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
     buildFeatures {
         compose = true
@@ -91,10 +88,22 @@ android {
         }
     }
 
+    lint {
+        // These checks ship with Compose (BOM 2024.04) and crash on classes built with Kotlin 2.1
+        // or newer. Remove this with the next Compose update.
+        disable += "CoroutineCreationDuringComposition"
+    }
+
     // F-Droid: don't embed the Google-signed dependency metadata blob in the APK/AAB.
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 

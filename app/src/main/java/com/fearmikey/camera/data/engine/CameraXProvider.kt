@@ -655,7 +655,7 @@ class CameraXProvider(
                 com.fearmikey.camera.domain.model.VideoResolution.RES_1080P ->
                     QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD))
             }
-            // CameraX 1.5 has no public codec choice: SDR uses the camera's default recorder
+            // No codec is chosen here (CameraX 1.7 has setVideoMimeType for it): SDR uses the camera's default recorder
             // profile (H.264 on most phones), HLG 10-bit is encoded as HEVC Main10.
             val recorder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
@@ -1097,9 +1097,9 @@ class CameraXProvider(
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun watchSession(builder: androidx.camera.core.ExtendableBuilder<*>, bindNumber: Int) {
         Camera2Interop.Extender(builder).setSessionStateCallback(object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
-            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber, session)
+            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber)
             override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
-            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed(session)
+            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed()
         })
     }
 
@@ -1249,7 +1249,7 @@ class CameraXProvider(
      * Camera2CameraControl replaces the whole set each call, so everything is rebuilt here.
      */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun applyProConfigLive(): com.google.common.util.concurrent.ListenableFuture<Void>? {
+    private fun applyProConfigLive(): com.google.common.util.concurrent.ListenableFuture<Void?>? {
         _recordingCrop.value = if (ownStabilizer()) (1 / (1 - com.fearmikey.camera.domain.stabilizer.PanStabilizer.CROP)).toFloat() else 1f
         val cam = camera ?: return null
         val builder = androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
@@ -1761,7 +1761,7 @@ class CameraXProvider(
     }
 
     /**
-     * What the CameraX recording is encoded with, for the log: CameraX 1.5 picks the codec itself
+     * What the CameraX recording is encoded with, for the log: CameraX picks the codec itself
      * (HEVC Main10 for HLG, the camera's default recorder profile for SDR, usually H.264), and its
      * Recorder gives no access to the microphone, so Audio zoom can't apply here.
      */
@@ -1769,7 +1769,7 @@ class CameraXProvider(
         val codec = when {
             boundVideoHlg -> "HLG 10-bit, HEVC"
             currentPrefs.videoCodec == com.fearmikey.camera.domain.model.VideoCodec.HEVC ->
-                "SDR, camera's default codec (HEVC set, but CameraX 1.5 has no codec choice outside HDR)"
+                "SDR, camera's default codec (HEVC set, but only used with HDR so far)"
             else -> "SDR, camera's default codec (H.264 set)"
         }
         val zoom = if (currentPrefs.audioZoom && currentPrefs.recordAudio) {

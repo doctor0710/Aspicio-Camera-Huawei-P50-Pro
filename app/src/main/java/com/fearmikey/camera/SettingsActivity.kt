@@ -108,7 +108,8 @@ private enum class SettingsDialog {
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
 private val ThirdPartyLicenses = listOf(
-    "AndroidX (Compose, CameraX, DataStore, Lifecycle)" to "Apache License 2.0",
+    "AndroidX (Compose, CameraX, DataStore, Lifecycle, Media3)" to "Apache License 2.0",
+    "Guava, Dagger (used by CameraX)" to "Apache License 2.0",
     "OpenCV 4.12" to "Apache License 2.0",
     "ZXing 3.6" to "Apache License 2.0",
     "Kotlin standard library & coroutines" to "Apache License 2.0",
