@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.util.Log
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
 import com.fearmikey.camera.domain.model.JpegIcc
 import com.fearmikey.camera.domain.model.PhotoColor
@@ -134,6 +135,7 @@ object ImageTags {
     }
 
     /** True when [bitmap] carries an Ultra HDR gain map (always false before Android 14). */
+    @ChecksSdkIntAtLeast(api = 34)
     fun hasGainmap(bitmap: Bitmap): Boolean =
         Build.VERSION.SDK_INT >= PhotoColor.MIN_SDK && bitmap.hasGainmap()
 

@@ -99,6 +99,13 @@ object VideoStreamPolicy {
     }
 
     /**
+     * Landscape size the viewfinder asks for (the next larger one the camera lists in the chosen
+     * shape). Smaller in the video modes: while recording, the camera, the encoder and the screen
+     * share the phone's memory bandwidth, and the recorder's own stream keeps the full size.
+     */
+    fun previewTarget(video: Boolean): Pair<Int, Int> = if (video) 1280 to 720 else 1920 to 1080
+
+    /**
      * Landscape size the video modes' ImageCapture (snapshot while recording) aims for: the
      * video's own 16:9 size, so a snapshot matches the clip and the session stays light.
      */

@@ -23,6 +23,8 @@ All notable changes to this project will be documented in this file.
 - Night outdoors at dusk: bright parts such as a white house are no longer too dark and shadows stay deep.
 - Night zoomed in past a telephoto (5x and up on most phones): the photo is taken with the same lens the viewfinder shows. In the dark the phone uses its main camera there, but the photo switched to the telephoto with the main camera's colors and focus, and came out orange and blurry.
 - Night photos of dim rooms are no longer hazy: they keep deep shadows and firm contrast instead of being lifted to a pale gray, and plain walls come out smooth instead of blotchy.
+- Updated the camera library (CameraX 1.5.3 to 1.7.0). It has a new camera engine and writes video files in a way that keeps a recording playable if the app is closed in the middle of it.
+- Video: the viewfinder uses a smaller picture than the recording, and stabilization and frame rate are set before the camera starts, so the phone has less to do while recording. The video itself keeps its full size.
 
 ### Fixed
 

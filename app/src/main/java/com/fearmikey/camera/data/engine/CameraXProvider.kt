@@ -332,8 +332,10 @@ class CameraXProvider(
     /**
      * Build-time options of the [Preview]. While these stay the same the bound Preview is kept
      * across rebinds, so the camera device stays open and the viewfinder keeps its surface:
-     * only the capture session is reconfigured (e.g. Photo <-> Video). Mode-dependent request
-     * options (video stabilization, fps pin) are applied live in [applyProConfigLive] instead.
+     * only the capture session is reconfigured (e.g. Photo <-> Portrait). The video modes have a
+     * smaller viewfinder stream ([VideoStreamPolicy.previewTarget]), so entering or leaving them
+     * makes a new one. Stabilization and frame rate start with the session ([startVideoOptions])
+     * and are changed live in [applyProConfigLive].
      */
     private data class PreviewSpec(
         val owner: LifecycleOwner,
@@ -343,6 +345,7 @@ class CameraXProvider(
         val macro: Boolean,
         val facePriority: Boolean,
         val lowLightMonitor: Boolean,
+        val video: Boolean,
     )
 
     /** Everything a bind depends on. Equal specs mean the bound session can be kept as is. */
@@ -390,6 +393,7 @@ class CameraXProvider(
                 // Always on for the rear camera: feeds both the Night chip and Auto Night, so
                 // toggling either setting never rebinds.
                 lowLightMonitor = selector != CameraSelector.DEFAULT_FRONT_CAMERA,
+                video = video,
             ),
             // All video modes bind the same use cases (Slow motion / Time lapse record through
             // Camera2, but share the preview), so switching between them never rebinds.
@@ -488,11 +492,12 @@ class CameraXProvider(
             }
             .build()
 
+        val (previewW, previewH) = VideoStreamPolicy.previewTarget(spec.video)
         val previewResolutionSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(aspectStrategy)
             .setResolutionStrategy(
                 ResolutionStrategy(
-                    android.util.Size(1920, 1080),
+                    android.util.Size(previewW, previewH),
                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                 )
             )
@@ -503,6 +508,7 @@ class CameraXProvider(
             applyFocusOptions(previewBuilder)
             attachSceneMonitor(previewBuilder, spec.preview.lowLightMonitor)
             sensorFaces.configure(previewBuilder, lastCameraSelector)
+            if (spec.video) startVideoOptions(previewBuilder, provider, cameraSelector, spec.appStabilizer)
             previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
         }
 
@@ -655,7 +661,7 @@ class CameraXProvider(
                 com.fearmikey.camera.domain.model.VideoResolution.RES_1080P ->
                     QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD))
             }
-            // CameraX 1.5 has no public codec choice: SDR uses the camera's default recorder
+            // No codec is chosen here (CameraX 1.7 has setVideoMimeType for it): SDR uses the camera's default recorder
             // profile (H.264 on most phones), HLG 10-bit is encoded as HEVC Main10.
             val recorder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
@@ -1097,15 +1103,52 @@ class CameraXProvider(
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun watchSession(builder: androidx.camera.core.ExtendableBuilder<*>, bindNumber: Int) {
         Camera2Interop.Extender(builder).setSessionStateCallback(object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
-            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber, session)
+            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber)
             override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
-            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed(session)
+            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed()
         })
     }
 
     private fun onSessionReady() {
         appStabilizerMayHaveChanged()
         warmUpAppStabilizer()
+    }
+
+    /**
+     * Stabilization and frame rate as options of the session itself. Set only on the running session,
+     * they make many cameras set the streams up a second time (both are session keys).
+     * [applyProConfigLive] sets the same ones right after the bind and has the last word.
+     */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun startVideoOptions(
+        builder: Preview.Builder, provider: ProcessCameraProvider, selector: CameraSelector, ownStabilizer: Boolean,
+    ) {
+        try {
+            val info = androidx.camera.camera2.interop.Camera2CameraInfo.from(provider.getCameraInfo(selector))
+            val electronic = info.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+            )
+            val optical = info.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
+            )
+            val ranges = info.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+            )?.map { VideoStreamPolicy.FpsRange(it.lower, it.upper) }.orEmpty()
+            val stabilization = if (ownStabilizer) VideoStabilizationPolicy.forOwn(optical)
+            else VideoStabilizationPolicy.choose(currentPrefs.videoStabilization, electronic, optical, android.os.Build.VERSION.SDK_INT)
+            val fps = currentPrefs.videoFrameRate.fps.takeIf { currentMode == CameraMode.VIDEO }
+            val extender = Camera2Interop.Extender(builder)
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, stabilization.videoMode
+            )
+            VideoStreamPolicy.aeRange(ranges, fps)?.let {
+                extender.setCaptureRequestOption(
+                    android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(it.lower, it.upper)
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Video options are set after the session opens: ${e.message}")
+        }
     }
 
     /** Macro AF and Portrait face-priority 3A via Camera2 interop (build-time options). */
@@ -1249,7 +1292,7 @@ class CameraXProvider(
      * Camera2CameraControl replaces the whole set each call, so everything is rebuilt here.
      */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun applyProConfigLive(): com.google.common.util.concurrent.ListenableFuture<Void>? {
+    private fun applyProConfigLive(): com.google.common.util.concurrent.ListenableFuture<Void?>? {
         _recordingCrop.value = if (ownStabilizer()) (1 / (1 - com.fearmikey.camera.domain.stabilizer.PanStabilizer.CROP)).toFloat() else 1f
         val cam = camera ?: return null
         val builder = androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
@@ -1761,7 +1804,7 @@ class CameraXProvider(
     }
 
     /**
-     * What the CameraX recording is encoded with, for the log: CameraX 1.5 picks the codec itself
+     * What the CameraX recording is encoded with, for the log: CameraX picks the codec itself
      * (HEVC Main10 for HLG, the camera's default recorder profile for SDR, usually H.264), and its
      * Recorder gives no access to the microphone, so Audio zoom can't apply here.
      */
@@ -1769,7 +1812,7 @@ class CameraXProvider(
         val codec = when {
             boundVideoHlg -> "HLG 10-bit, HEVC"
             currentPrefs.videoCodec == com.fearmikey.camera.domain.model.VideoCodec.HEVC ->
-                "SDR, camera's default codec (HEVC set, but CameraX 1.5 has no codec choice outside HDR)"
+                "SDR, camera's default codec (HEVC set, but only used with HDR so far)"
             else -> "SDR, camera's default codec (H.264 set)"
         }
         val zoom = if (currentPrefs.audioZoom && currentPrefs.recordAudio) {
