@@ -63,7 +63,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /*
- * Scan mode UI. On the viewfinder: the document outline found live (mapped from the analysis
+ * Page Scan mode UI. On the viewfinder: the document outline found live (mapped from the analysis
  * frame onto the preview like the Portrait face brackets), and a hint while none is in view.
  * After the shutter: a full-screen review with the flattened page, its looks and Save, plus a
  * corner editor (drag handles with a magnifier) when detection needs help.
@@ -178,7 +178,7 @@ fun ScanReviewScreen(
     ) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Text(
-                if (adjusting) "Drag the corners to the page edges" else "Scan",
+                if (adjusting) "Drag the corners to the page edges" else "Page Scan",
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
