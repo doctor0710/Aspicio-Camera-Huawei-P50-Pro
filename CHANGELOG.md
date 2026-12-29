@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
+
 ## [1.7.0] - 2026-12-29
 
 ### Added

@@ -611,7 +611,7 @@ class CameraViewModel(
      */
     fun restartViewfinder() {
         val state = _uiState.value
-        if (state.isRecording || state.isProcessing || state.isPanoramaCapturing) return
+        if (state.isRecording || state.isProcessing || state.isPanoramaCapturing || state.astroSession != null) return
         val owner = currentLifecycleOwner ?: return
         val surfaceProvider = currentSurfaceProvider ?: return
         android.util.Log.w("CameraViewModel", "Viewfinder stalled: restarting the camera")

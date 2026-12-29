@@ -60,6 +60,15 @@ class ViewfinderWatchdogTest {
     }
 
     @Test
+    fun anAstroSessionKeepsTheCamera() {
+        assertTrue(
+            ViewfinderWatchdog.camera2HoldsCamera(
+                processing = false, pipelineUsesCamera2 = false, recording = false, camera2VideoMode = false, astroSession = true,
+            )
+        )
+    }
+
+    @Test
     fun neverRestartsAStreamingOrUnexpectedViewfinder() {
         assertFalse(ViewfinderWatchdog.shouldRestart(streaming = true, expected = true, stalledMs = 60_000, restartsSoFar = 0))
         assertFalse(ViewfinderWatchdog.shouldRestart(streaming = false, expected = false, stalledMs = 60_000, restartsSoFar = 0))
@@ -75,11 +84,11 @@ class ViewfinderWatchdogTest {
     @Test
     fun camera2CapturesAndRecordingsHoldTheCamera() {
         // Night/HDR/RAW captures and slow-motion/time-lapse recordings release CameraX on purpose.
-        assertTrue(ViewfinderWatchdog.camera2HoldsCamera(processing = true, pipelineUsesCamera2 = true, recording = false, camera2VideoMode = false))
-        assertTrue(ViewfinderWatchdog.camera2HoldsCamera(processing = false, pipelineUsesCamera2 = false, recording = true, camera2VideoMode = true))
+        assertTrue(ViewfinderWatchdog.camera2HoldsCamera(processing = true, pipelineUsesCamera2 = true, recording = false, camera2VideoMode = false, astroSession = false))
+        assertTrue(ViewfinderWatchdog.camera2HoldsCamera(processing = false, pipelineUsesCamera2 = false, recording = true, camera2VideoMode = true, astroSession = false))
         // A Portrait or Photo capture, or a normal video, keeps CameraX streaming.
-        assertFalse(ViewfinderWatchdog.camera2HoldsCamera(processing = true, pipelineUsesCamera2 = false, recording = false, camera2VideoMode = false))
-        assertFalse(ViewfinderWatchdog.camera2HoldsCamera(processing = false, pipelineUsesCamera2 = false, recording = true, camera2VideoMode = false))
+        assertFalse(ViewfinderWatchdog.camera2HoldsCamera(processing = true, pipelineUsesCamera2 = false, recording = false, camera2VideoMode = false, astroSession = false))
+        assertFalse(ViewfinderWatchdog.camera2HoldsCamera(processing = false, pipelineUsesCamera2 = false, recording = true, camera2VideoMode = false, astroSession = false))
     }
 
     @Test
