@@ -5,21 +5,20 @@ import kotlin.math.roundToInt
 
 /**
  * Video format (Settings > Video > Video format). Persisted by name in video_codec.
- * H.264 is the default: every player and editor opens it.
+ * H.265 is the default; phones without encoder hardware for it record H.264 ([VideoEncodingPolicy.codecFor]).
  */
 enum class VideoCodec(val label: String, val description: String) {
-    H264("H.264", "Plays everywhere"),
+    H264("H.264", "Bigger files that play everywhere"),
     HEVC(
         "H.265 (HEVC)",
         "About 40% smaller files at the same quality; some older players and editors can't open them. " +
-            "Slow motion, time lapse and extra lenses that are separate cameras use it when the phone can encode it; " +
-            "Video mode uses it only with HDR video on for now",
+            "Phones without H.265 hardware record H.264 instead",
     ),
 }
 
 /**
  * Encoder decisions for the recording paths, free of Android types (VideoEncodingTest):
- * - which codec a MediaRecorder recording uses ([codecFor]) and its bit rate ([bitRate]);
+ * - which codec a recording uses ([codecFor]) and the bit rate of MediaRecorder ones ([bitRate]);
  * - whether CameraX Video records 10-bit HLG ([hdrFor]);
  * - the microphone field dimension Audio zoom asks for at a zoom ratio ([microphoneFieldDimension]).
  */
@@ -38,13 +37,13 @@ object VideoEncodingPolicy {
     data class CodecChoice(val codec: VideoCodec, val reason: String)
 
     /**
-     * The codec for a MediaRecorder recording: the [requested] one, except HEVC falls back to
-     * H.264 when no encoder on the phone claims the stream's size and rate.
+     * The codec for a recording: the [requested] one, except HEVC falls back to
+     * H.264 when no encoder hardware on the phone claims the stream's size and rate.
      */
     fun codecFor(requested: VideoCodec, hevcEncoderAvailable: Boolean): CodecChoice = when {
         requested == VideoCodec.H264 -> CodecChoice(VideoCodec.H264, "H.264 (as set)")
         hevcEncoderAvailable -> CodecChoice(VideoCodec.HEVC, "HEVC (as set)")
-        else -> CodecChoice(VideoCodec.H264, "HEVC set, but no HEVC encoder for this size and rate: H.264")
+        else -> CodecChoice(VideoCodec.H264, "HEVC set, but no HEVC encoder hardware for this size and rate: H.264")
     }
 
     /** The bit rate for [codec], given the H.264 bit rate a path would use. */

@@ -2521,7 +2521,7 @@ class Camera2Provider(
 
     /**
      * MediaRecorder writing [size] video at 30 fps (silent unless [withAudio]) into a new pending
-     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC and an encoder
+     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC and the encoder hardware
      * handles [size] at [operatingFps] (frames the encoder takes per second), as HEVC at a lower
      * rate (VideoEncodingPolicy). Audio zoom applies to recordings with sound.
      */
@@ -2536,7 +2536,7 @@ class Camera2Provider(
     ): MediaRecorder {
         val codec = VideoEncodingPolicy.codecFor(
             currentPrefs.videoCodec,
-            currentPrefs.videoCodec == VideoCodec.HEVC && hevcEncoderSupports(size, operatingFps),
+            currentPrefs.videoCodec == VideoCodec.HEVC && HevcEncoders.supports(size.width, size.height, operatingFps),
         )
         Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
             if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
@@ -2571,26 +2571,6 @@ class Camera2Provider(
             setOutputFile(pfd.fileDescriptor)
             prepare()
             if (withAudio && currentPrefs.audioZoom) applyAudioZoom(this, chars)
-        }
-    }
-
-    /** (width, height, fps) -> whether some HEVC encoder claims it (MediaCodecList never changes). */
-    private val hevcSupportCache = HashMap<Triple<Int, Int, Int>, Boolean>()
-
-    private fun hevcEncoderSupports(size: Size, fps: Int): Boolean = synchronized(hevcSupportCache) {
-        hevcSupportCache.getOrPut(Triple(size.width, size.height, fps)) {
-            try {
-                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                    info.isEncoder && info.supportedTypes.any { it.equals(HEVC_MIME, ignoreCase = true) } &&
-                        runCatching {
-                            info.getCapabilitiesForType(HEVC_MIME).videoCapabilities
-                                ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) == true
-                        }.getOrDefault(false)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Couldn't list the HEVC encoders", e)
-                false
-            }
         }
     }
 
@@ -3241,7 +3221,6 @@ class Camera2Provider(
         const val MAX_PLAN_GAIN = 4.0 // Long exposure: brightness the sensor couldn't reach, applied in the merge
         const val HDR_MAX_EXPOSURE_NS = 250_000_000L
         const val LENS_VIDEO_AUDIO_BIT_RATE = 192_000
-        private const val HEVC_MIME = "video/hevc"
         const val LENS_VIDEO_AUDIO_SAMPLE_RATE = 48_000
         /** Warm-up ends this long after its limit even if no frame result ever arrives (CamX). */
         const val WARMUP_GRACE_MS = 300L

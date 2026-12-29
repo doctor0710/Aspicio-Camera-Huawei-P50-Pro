@@ -25,6 +25,7 @@ All notable changes to this project will be documented in this file.
 - Night photos of dim rooms are no longer hazy: they keep deep shadows and firm contrast instead of being lifted to a pale gray, and plain walls come out smooth instead of blotchy.
 - Updated the camera library (CameraX 1.5.3 to 1.7.0). It has a new camera engine and writes video files in a way that keeps a recording playable if the app is closed in the middle of it.
 - Video: the viewfinder uses a smaller picture than the recording, and stabilization and frame rate are set before the camera starts, so the phone has less to do while recording. The video itself keeps its full size.
+- Videos are now saved as H.265 (HEVC) by default, also without HDR video: about 40% smaller files at the same quality. Phones without H.265 hardware keep recording H.264. If you chose a format in Settings > Video > Video format before, that choice stays; pick H.264 there if an older player or editor can't open your videos.
 
 ### Fixed
 

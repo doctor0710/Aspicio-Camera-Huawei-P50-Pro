@@ -355,6 +355,8 @@ class CameraXProvider(
         val videoResolution: com.fearmikey.camera.domain.model.VideoResolution,
         /** HDR video asked for (Video modes); whether the camera can is resolved at bind time. */
         val hdrVideo: Boolean = false,
+        /** Video format is H.265, and the phone encodes this size and rate in hardware ([videoCodecFor]). */
+        val hevc: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
         /** Stabilization is the app stabilizer and these settings allow it ([appStabilizerWanted]). */
@@ -400,6 +402,7 @@ class CameraXProvider(
             video = video,
             videoResolution = currentPrefs.videoResolution,
             hdrVideo = video && currentPrefs.hdrVideo,
+            hevc = video && videoCodecFor(currentPrefs).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC,
             mirrorVideo = video && currentPrefs.mirrorSelfies,
             appStabilizer = video && appStabilizerWanted(currentPrefs, selector),
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
@@ -413,6 +416,15 @@ class CameraXProvider(
             ultraHdr = PhotoColor.wantsUltraHdr(currentPrefs, currentMode),
         )
     }
+
+    /** What Video mode records SDR with; HDR is always H.265. */
+    private fun videoCodecFor(prefs: UserPreferences): VideoEncodingPolicy.CodecChoice {
+        val (w, h) = VideoStreamPolicy.snapshotTarget(prefs.videoResolution)
+        return VideoEncodingPolicy.codecFor(prefs.videoCodec, HevcEncoders.supports(w, h, prefs.videoFrameRate.fps ?: 30))
+    }
+
+    /** The bound recorder was asked for H.265 in SDR. */
+    private var boundVideoHevc = false
 
     /** The bound ImageCapture writes Ultra HDR (JPEG_R); in-memory captures then get JPEG_R images. */
     @Volatile private var ultraHdrBound = false
@@ -654,19 +666,20 @@ class CameraXProvider(
         // Then the preview binds without it and HybridCaptureEngine records through Camera2.
         lensVideoViaCamera2 = spec.video && LensSelectors.idOf(cameraSelector) != null &&
             !lensHasRecorderQualities(provider, cameraSelector)
-        fun buildVideoCapture(dynamicRange: androidx.camera.core.DynamicRange): VideoCapture<Recorder> {
+        fun buildVideoCapture(dynamicRange: androidx.camera.core.DynamicRange, hevc: Boolean): VideoCapture<Recorder> {
             val qualitySelector = when (spec.videoResolution) {
                 com.fearmikey.camera.domain.model.VideoResolution.RES_4K ->
                     QualitySelector.from(Quality.UHD, FallbackStrategy.lowerQualityThan(Quality.UHD))
                 com.fearmikey.camera.domain.model.VideoResolution.RES_1080P ->
                     QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD))
             }
-            // No codec is chosen here (CameraX 1.7 has setVideoMimeType for it): SDR uses the camera's default recorder
-            // profile (H.264 on most phones), HLG 10-bit is encoded as HEVC Main10.
+            // Without a codec set here, SDR uses the camera's default recorder profile (H.264 on
+            // most phones) and HLG 10-bit is encoded as HEVC Main10.
             val recorder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
+                .apply { if (hevc) setVideoMimeType(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC) }
                 .build()
             return VideoCapture.Builder(recorder)
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
@@ -679,7 +692,9 @@ class CameraXProvider(
         var videoRange = if (wantVideo && spec.hdrVideo && hlgSupported(provider, cameraSelector)) {
             androidx.camera.core.DynamicRange.HLG_10_BIT
         } else androidx.camera.core.DynamicRange.SDR
-        videoCapture = if (wantVideo) buildVideoCapture(videoRange) else null
+        fun hevcFor(range: androidx.camera.core.DynamicRange) = spec.hevc && range == androidx.camera.core.DynamicRange.SDR
+        var videoHevc = hevcFor(videoRange)
+        videoCapture = if (wantVideo) buildVideoCapture(videoRange, videoHevc) else null
 
         // Only bind what's necessary for the current mode.
         val useCases = mutableListOf<UseCase>(preview, imageCapture!!)
@@ -730,13 +745,28 @@ class CameraXProvider(
                     Log.w(TAG, "HDR video: bind with HLG 10-bit failed, falling back to SDR")
                     videoCapture?.let { useCases.remove(it) }
                     videoRange = androidx.camera.core.DynamicRange.SDR
-                    videoCapture = buildVideoCapture(videoRange).also { useCases.add(it) }
+                    videoHevc = hevcFor(videoRange)
+                    videoCapture = buildVideoCapture(videoRange, videoHevc).also { useCases.add(it) }
                     try {
                         provider.unbindAll()
                         bound = bindAll()
                         Log.i(TAG, "Binding SUCCESS (SDR video fallback): ${useCases.size} use cases")
                     } catch (e3: Exception) {
                         Log.e(TAG, "SDR video fallback binding FAILED: ${e3.message}")
+                    }
+                }
+                // The encoder lists H.265 for this size, but CameraX refuses it: the camera's own codec.
+                if (bound == null && videoHevc && videoCapture != null) {
+                    Log.w(TAG, "Video format: bind with H.265 failed, using the camera's default codec")
+                    videoCapture?.let { useCases.remove(it) }
+                    videoHevc = false
+                    videoCapture = buildVideoCapture(videoRange, videoHevc).also { useCases.add(it) }
+                    try {
+                        provider.unbindAll()
+                        bound = bindAll()
+                        Log.i(TAG, "Binding SUCCESS (default codec): ${useCases.size} use cases")
+                    } catch (e4: Exception) {
+                        Log.e(TAG, "Default codec binding FAILED: ${e4.message}")
                     }
                 }
                 // An Ultra HDR stream the camera can't combine with the others: plain JPEG first.
@@ -797,6 +827,7 @@ class CameraXProvider(
         Log.i(TAG, "bindUseCases: ${android.os.SystemClock.elapsedRealtime() - bindStartMs} ms on the main thread")
         val videoBound = bound != null && videoCapture != null && boundUseCases.any { it === videoCapture }
         boundVideoHlg = videoBound && videoRange == androidx.camera.core.DynamicRange.HLG_10_BIT
+        boundVideoHevc = videoBound && videoHevc
         streamMinFrameDurationNs = if (videoBound) {
             videoStreamMinFrameDurationNs(bound!!, preview, spec.videoResolution, videoRange)
         } else null
@@ -1574,6 +1605,7 @@ class CameraXProvider(
             (prefs.scanQrCodes != currentPrefs.scanQrCodes) ||
             (prefs.mirrorSelfies != currentPrefs.mirrorSelfies) || // video mirror mode (build time)
             (prefs.hdrVideo != currentPrefs.hdrVideo) || // VideoCapture dynamic range (build time)
+            (videoCodecFor(prefs).codec != videoCodecFor(currentPrefs).codec) || // Recorder codec (build time)
             (prefs.ultraHdr != currentPrefs.ultraHdr) // ImageCapture output format (build time)
         // Stabilization and frame rate are live request options (no rebind needed).
         val fpsChanged = (prefs.videoFrameRate != currentPrefs.videoFrameRate) ||
@@ -1804,16 +1836,17 @@ class CameraXProvider(
     }
 
     /**
-     * What the CameraX recording is encoded with, for the log: CameraX picks the codec itself
-     * (HEVC Main10 for HLG, the camera's default recorder profile for SDR, usually H.264), and its
+     * What the CameraX recording is encoded with, for the log: HEVC Main10 for HLG; for SDR, HEVC
+     * or the camera's default recorder profile, usually H.264 ([videoCodecFor]). CameraX's
      * Recorder gives no access to the microphone, so Audio zoom can't apply here.
      */
     private fun videoFormatNote(): String {
         val codec = when {
             boundVideoHlg -> "HLG 10-bit, HEVC"
-            currentPrefs.videoCodec == com.fearmikey.camera.domain.model.VideoCodec.HEVC ->
-                "SDR, camera's default codec (HEVC set, but only used with HDR so far)"
-            else -> "SDR, camera's default codec (H.264 set)"
+            boundVideoHevc -> "SDR, HEVC"
+            videoCodecFor(currentPrefs).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC ->
+                "SDR, camera's default codec (H.265 was refused)"
+            else -> "SDR, camera's default codec: ${videoCodecFor(currentPrefs).reason}"
         }
         val zoom = if (currentPrefs.audioZoom && currentPrefs.recordAudio) {
             ", audio zoom unavailable (CameraX Recorder has no microphone access)"

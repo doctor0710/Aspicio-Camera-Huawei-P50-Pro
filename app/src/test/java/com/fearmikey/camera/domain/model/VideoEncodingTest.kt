@@ -17,6 +17,11 @@ class VideoEncodingTest {
     }
 
     @Test
+    fun hevcIsTheDefault() {
+        assertEquals(VideoCodec.HEVC, UserPreferences().videoCodec)
+    }
+
+    @Test
     fun hevcGetsALowerBitRateWithAFloor() {
         assertEquals(17_000_000, VideoEncodingPolicy.bitRate(17_000_000, VideoCodec.H264))
         assertEquals(10_200_000, VideoEncodingPolicy.bitRate(17_000_000, VideoCodec.HEVC))

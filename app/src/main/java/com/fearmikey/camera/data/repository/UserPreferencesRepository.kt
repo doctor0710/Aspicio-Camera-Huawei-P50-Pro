@@ -142,7 +142,7 @@ class UserPreferencesRepository(private val context: Context) {
                 ultraHdr = preferences[PreferencesKeys.ULTRA_HDR] ?: true,
                 richColor = preferences[PreferencesKeys.RICH_COLOR] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
-                videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.H264),
+                videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.HEVC),
                 hdrVideo = preferences[PreferencesKeys.HDR_VIDEO] ?: false,
                 optimizeFps = preferences[PreferencesKeys.OPTIMIZE_FPS] ?: false,
                 audioZoom = preferences[PreferencesKeys.AUDIO_ZOOM] ?: false,
