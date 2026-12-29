@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-29
+
 ### Added
 
 - Burst: in Photo mode, press the shutter and slide left to take photos until you let go, up to 50. They are plain photos, without flash, HDR, Night or Zoom Enhance, saved as BURST_ files.
