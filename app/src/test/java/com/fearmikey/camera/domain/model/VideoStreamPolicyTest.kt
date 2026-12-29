@@ -82,6 +82,12 @@ class VideoStreamPolicyTest {
     }
 
     @Test
+    fun theViewfinderStreamIsSmallerInVideo() {
+        assertEquals(1280 to 720, VideoStreamPolicy.previewTarget(video = true))
+        assertEquals(1920 to 1080, VideoStreamPolicy.previewTarget(video = false))
+    }
+
+    @Test
     fun snapshotsAimForTheVideosOwnSize() {
         assertEquals(3840 to 2160, VideoStreamPolicy.snapshotTarget(VideoResolution.RES_4K))
         assertEquals(1920 to 1080, VideoStreamPolicy.snapshotTarget(VideoResolution.RES_1080P))

@@ -332,8 +332,10 @@ class CameraXProvider(
     /**
      * Build-time options of the [Preview]. While these stay the same the bound Preview is kept
      * across rebinds, so the camera device stays open and the viewfinder keeps its surface:
-     * only the capture session is reconfigured (e.g. Photo <-> Video). Mode-dependent request
-     * options (video stabilization, fps pin) are applied live in [applyProConfigLive] instead.
+     * only the capture session is reconfigured (e.g. Photo <-> Portrait). The video modes have a
+     * smaller viewfinder stream ([VideoStreamPolicy.previewTarget]), so entering or leaving them
+     * makes a new one. Stabilization and frame rate start with the session ([startVideoOptions])
+     * and are changed live in [applyProConfigLive].
      */
     private data class PreviewSpec(
         val owner: LifecycleOwner,
@@ -343,6 +345,7 @@ class CameraXProvider(
         val macro: Boolean,
         val facePriority: Boolean,
         val lowLightMonitor: Boolean,
+        val video: Boolean,
     )
 
     /** Everything a bind depends on. Equal specs mean the bound session can be kept as is. */
@@ -390,6 +393,7 @@ class CameraXProvider(
                 // Always on for the rear camera: feeds both the Night chip and Auto Night, so
                 // toggling either setting never rebinds.
                 lowLightMonitor = selector != CameraSelector.DEFAULT_FRONT_CAMERA,
+                video = video,
             ),
             // All video modes bind the same use cases (Slow motion / Time lapse record through
             // Camera2, but share the preview), so switching between them never rebinds.
@@ -488,11 +492,12 @@ class CameraXProvider(
             }
             .build()
 
+        val (previewW, previewH) = VideoStreamPolicy.previewTarget(spec.video)
         val previewResolutionSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(aspectStrategy)
             .setResolutionStrategy(
                 ResolutionStrategy(
-                    android.util.Size(1920, 1080),
+                    android.util.Size(previewW, previewH),
                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                 )
             )
@@ -503,6 +508,7 @@ class CameraXProvider(
             applyFocusOptions(previewBuilder)
             attachSceneMonitor(previewBuilder, spec.preview.lowLightMonitor)
             sensorFaces.configure(previewBuilder, lastCameraSelector)
+            if (spec.video) startVideoOptions(previewBuilder, provider, cameraSelector, spec.appStabilizer)
             previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
         }
 
@@ -1106,6 +1112,43 @@ class CameraXProvider(
     private fun onSessionReady() {
         appStabilizerMayHaveChanged()
         warmUpAppStabilizer()
+    }
+
+    /**
+     * Stabilization and frame rate as options of the session itself. Set only on the running session,
+     * they make many cameras set the streams up a second time (both are session keys).
+     * [applyProConfigLive] sets the same ones right after the bind and has the last word.
+     */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun startVideoOptions(
+        builder: Preview.Builder, provider: ProcessCameraProvider, selector: CameraSelector, ownStabilizer: Boolean,
+    ) {
+        try {
+            val info = androidx.camera.camera2.interop.Camera2CameraInfo.from(provider.getCameraInfo(selector))
+            val electronic = info.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+            )
+            val optical = info.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
+            )
+            val ranges = info.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+            )?.map { VideoStreamPolicy.FpsRange(it.lower, it.upper) }.orEmpty()
+            val stabilization = if (ownStabilizer) VideoStabilizationPolicy.forOwn(optical)
+            else VideoStabilizationPolicy.choose(currentPrefs.videoStabilization, electronic, optical, android.os.Build.VERSION.SDK_INT)
+            val fps = currentPrefs.videoFrameRate.fps.takeIf { currentMode == CameraMode.VIDEO }
+            val extender = Camera2Interop.Extender(builder)
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, stabilization.videoMode
+            )
+            VideoStreamPolicy.aeRange(ranges, fps)?.let {
+                extender.setCaptureRequestOption(
+                    android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(it.lower, it.upper)
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Video options are set after the session opens: ${e.message}")
+        }
     }
 
     /** Macro AF and Portrait face-priority 3A via Camera2 interop (build-time options). */

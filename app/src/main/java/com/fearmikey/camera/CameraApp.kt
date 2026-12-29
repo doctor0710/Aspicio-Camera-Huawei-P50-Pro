@@ -3,12 +3,19 @@ package com.fearmikey.camera
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.util.Log
+import androidx.camera.camera2.Camera2Config
+import androidx.camera.core.CameraXConfig
 import com.fearmikey.camera.data.engine.processing.PortraitNetworks
 import com.fearmikey.camera.data.repository.LauncherIconSwitcher
 
-class CameraApp : Application() {
+class CameraApp : Application(), CameraXConfig.Provider {
     /** Settings > App icon; the change waits until the app is left (see LauncherIconSwitcher). */
     val iconSwitcher by lazy { LauncherIconSwitcher(this) }
+
+    /** CameraX's debug lines are off: since 1.6 it writes several for many requests, also while recording. */
+    override fun getCameraXConfig(): CameraXConfig =
+        CameraXConfig.Builder.fromConfig(Camera2Config.defaultConfig()).setMinimumLoggingLevel(Log.INFO).build()
 
     override fun onCreate() {
         super.onCreate()
