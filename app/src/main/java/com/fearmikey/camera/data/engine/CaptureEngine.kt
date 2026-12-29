@@ -223,10 +223,10 @@ interface CaptureEngine {
 
     /**
      * Scan mode: takes a photo into memory (upright, cropped to the viewfinder) and looks for the
-     * document in it. [onCaptured] (main thread) gets the photo and the outline (DocumentQuad
-     * layout), null when none was found. Nothing is saved yet.
+     * document in it. [onCaptured] (main thread) gets the photo and the outline, null when none
+     * was found. Nothing is saved yet.
      */
-    fun captureDocument(onCaptured: (Bitmap, FloatArray?) -> Unit, onError: (Exception) -> Unit) {
+    fun captureDocument(onCaptured: (Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
         onError(UnsupportedOperationException("Scanning isn't available"))
     }
 

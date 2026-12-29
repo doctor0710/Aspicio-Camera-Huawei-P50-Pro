@@ -482,7 +482,7 @@ class HybridCaptureEngine(
     override fun setOnDocumentListener(listener: (com.fearmikey.camera.data.engine.analysis.DocumentFrame) -> Unit) =
         cameraXProvider.setOnDocumentListener(listener)
 
-    override fun captureDocument(onCaptured: (android.graphics.Bitmap, FloatArray?) -> Unit, onError: (Exception) -> Unit) =
+    override fun captureDocument(onCaptured: (android.graphics.Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) =
         cameraXProvider.captureDocument(onCaptured, onError)
 
     override fun saveDocument(page: android.graphics.Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =
