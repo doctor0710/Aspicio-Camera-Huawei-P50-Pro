@@ -1,0 +1,6 @@
+• Night photos: clearer in the dark, much shorter hold, brightness close to Pixel Camera
+• Videos are saved as H.265 by default (about 40% smaller); change it in Settings > Video > Video format
+• Portrait blur can be edited later, e.g. in Google Photos
+• Codes scan faster, with fewer false barcodes
+• Face boxes only on real faces
+• Recordings survive if the app closes mid-video

@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-28
+
 ### Added
 
 - Night and Portrait photos now say in the file what kind of photo they are, in the way Google Photos reads. Google Photos then shows a moon on Night photos (checked on a Pixel). It takes the icon from the phone's own camera app, so other phones may show none.
