@@ -2053,6 +2053,10 @@ class CameraXProvider(
             exposureRange = if (exposure.isExposureCompensationSupported) exposure.exposureCompensationRange else android.util.Range(0, 0),
             exposureStep = exposure.exposureCompensationStep.toFloat(),
             supportsManualSensor = manualSensor,
+            fps60Resolutions = FrameRateSupport.of(
+                c2.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES),
+                streamMap(info),
+            ),
         )
     }
 

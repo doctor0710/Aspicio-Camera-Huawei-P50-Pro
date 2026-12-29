@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Video at 60 fps: the video encoder is now set up for 60 fps. It was set up for 30, so each frame got about half the data it should have. Files at 60 fps get larger. Phones whose camera can't take photos during a recording at that rate keep the old setup.
+- Frame rate: 60 fps can only be chosen where the camera offers it at the chosen resolution. Before, the app let you pick it and recorded at 30 without saying so. (#76)
 
 ## [1.7.0] - 2026-12-29
 

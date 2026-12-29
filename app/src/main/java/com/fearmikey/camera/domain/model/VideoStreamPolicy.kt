@@ -79,6 +79,32 @@ object VideoStreamPolicy {
         return Choice(wanted, "$label: $wanted")
     }
 
+    /**
+     * The resolutions a camera offers 60 fps at: it lists (60, 60) and its video size there
+     * reaches it ([streamsAllow]). [recorderStreams] are its MediaRecorder sizes.
+     */
+    fun fps60Resolutions(available: List<FpsRange>, recorderStreams: List<LensVideoStream>): Set<VideoResolution> {
+        if (FpsRange(60, 60) !in available) return emptySet()
+        return VideoResolution.entries.filterTo(mutableSetOf()) { resolution ->
+            val width = snapshotTarget(resolution).first
+            val (smaller, larger) = recorderStreams.filter { it.width * 9 == it.height * 16 }.partition { it.width <= width }
+            val stream = smaller.maxByOrNull { it.width } ?: larger.minByOrNull { it.width }
+            streamsAllow(60, stream?.minFrameDurationNs)
+        }
+    }
+
+    /** Whether 60 fps can be chosen at [resolution]; unknown support (null) counts as yes. */
+    fun offers60(fps60Resolutions: Set<VideoResolution>?, resolution: VideoResolution): Boolean =
+        fps60Resolutions == null || resolution in fps60Resolutions
+
+    /** The Frame rate choices to show. */
+    fun frameRates(offers60: Boolean): List<VideoFrameRate> =
+        VideoFrameRate.entries.filter { offers60 || it != VideoFrameRate.FPS_60 }
+
+    /** The choice to show as selected: a stored 60 fps records at 30 where 60 isn't offered. */
+    fun shownFrameRate(stored: VideoFrameRate, offers60: Boolean): VideoFrameRate =
+        if (stored == VideoFrameRate.FPS_60 && !offers60) VideoFrameRate.FPS_30 else stored
+
     /** The rate CameraX's recorder has to be told ([recorderFps]); null = it needs none. */
     fun recorderFpsWanted(requestedFps: Int?): Int? = requestedFps?.takeIf { it > AUTO_FPS }
 

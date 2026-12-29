@@ -49,6 +49,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import com.fearmikey.camera.data.engine.FrameRateSupport
 import com.fearmikey.camera.data.engine.PhotoColorSupport
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
@@ -65,6 +66,7 @@ import com.fearmikey.camera.domain.model.SaveFolder
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoFrameRate
+import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.domain.model.VideoStabilization
 import com.fearmikey.camera.domain.model.VideoResolution
 import com.fearmikey.camera.domain.model.VolumeKeyAction
@@ -319,6 +321,9 @@ fun SettingsList(
     val zoomEnhanceOffered = prefs.zoomEnhanceSupport != FeatureSupport.UNAVAILABLE
     // Ultra HDR / Rich color: what the back camera offers (Camera2 characteristics).
     val photoColor = remember { PhotoColorSupport.query(context) }
+    val fps60Resolutions = remember { FrameRateSupport.ofAnyCamera(context) }
+    val offers60 = VideoStreamPolicy.offers60(fps60Resolutions, prefs.videoResolution)
+    val shownRate = VideoStreamPolicy.shownFrameRate(prefs.videoFrameRate, offers60)
 
     val close = { dialog = null }
     when (dialog) {
@@ -327,7 +332,7 @@ fun SettingsList(
         SettingsDialog.PHOTO_RESOLUTION -> ChoiceDialog("Photo resolution", ResolutionMode.entries, prefs.resolution, { it.label }, { actions.onPhotoResolution(it); close() }, close)
         SettingsDialog.FILE_FORMAT -> ChoiceDialog("File format", ImageSaveMode.entries, prefs.saveMode, { it.label }, { actions.onSaveMode(it); close() }, close)
         SettingsDialog.VIDEO_RESOLUTION -> ChoiceDialog("Video resolution", VideoResolution.entries, prefs.videoResolution, { it.value }, { actions.onVideoResolution(it); close() }, close)
-        SettingsDialog.FRAME_RATE -> ChoiceDialog("Frame rate", VideoFrameRate.entries, prefs.videoFrameRate, { it.label }, { actions.onVideoFrameRate(it); close() }, close)
+        SettingsDialog.FRAME_RATE -> ChoiceDialog("Frame rate", VideoStreamPolicy.frameRates(offers60), shownRate, { it.label }, { actions.onVideoFrameRate(it); close() }, close)
         SettingsDialog.STABILIZATION -> ChoiceDialog("Stabilization", VideoStabilization.entries, prefs.videoStabilization, { it.label }, { actions.onVideoStabilization(it); close() }, close, description = { it.description })
         SettingsDialog.ZOOM_DETAIL -> ChoiceDialog("Zoom Enhance detail", ZoomEnhanceDetail.entries, prefs.zoomEnhanceDetail, { zoomDetailDescription(it, autoDetail) }, { actions.onZoomEnhanceDetail(it); close() }, close)
         SettingsDialog.ZOOM_DENOISE -> ChoiceDialog("Zoom Enhance noise reduction", ZoomEnhanceDenoise.entries, prefs.zoomEnhanceDenoise, ::zoomDenoiseDescription, { actions.onZoomEnhanceDenoise(it); close() }, close)
@@ -395,7 +400,7 @@ fun SettingsList(
         item {
             SettingsGroup("Video") {
                 SettingsItem(Icons.Outlined.HighQuality, "Resolution", prefs.videoResolution.value, onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
-                SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
+                SettingsItem(Icons.Outlined.Speed, "Frame rate", if (offers60) shownRate.label else "${shownRate.label}. 60 fps isn't offered at ${prefs.videoResolution.value} by this phone's cameras.", onClick = { dialog = SettingsDialog.FRAME_RATE })
                 SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
                 CalibrationRow()
                 // Debuggable builds only, once a video was recorded.
