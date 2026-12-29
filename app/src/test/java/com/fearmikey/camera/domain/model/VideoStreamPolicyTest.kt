@@ -69,6 +69,44 @@ class VideoStreamPolicyTest {
     }
 
     @Test
+    fun theRecorderIsToldOnlyARateAbove30ThatEveryStreamReaches() {
+        val fast = 16_666_666L
+        assertEquals(60, VideoStreamPolicy.recorderFps(pixelLike, 60, listOf(fast, fast, 16_700_000L)))
+        // CameraX is at 30 on its own.
+        assertNull(VideoStreamPolicy.recorderFps(pixelLike, null, listOf(fast, fast, fast)))
+        assertNull(VideoStreamPolicy.recorderFps(pixelLike, 30, listOf(fast, fast, fast)))
+        // One slow stream: CameraX would shrink it, or the video, to reach 60.
+        assertNull(VideoStreamPolicy.recorderFps(pixelLike, 60, listOf(33_333_333L, fast, fast)))
+        assertNull(VideoStreamPolicy.recorderFps(pixelLike, 60, listOf(fast, 33_333_333L, fast)))
+        // 59 fps after CameraX's rounding.
+        assertNull(VideoStreamPolicy.recorderFps(pixelLike, 60, listOf(fast, fast, 16_900_000L)))
+        assertNull(VideoStreamPolicy.recorderFps(pixelLike, 60, listOf(fast, null, fast)))
+        assertNull(VideoStreamPolicy.recorderFps(pixelLike, 60, listOf(fast, 0L, fast)))
+        // The Fairphone of issue #76 lists nothing above 30.
+        assertNull(VideoStreamPolicy.recorderFps(listOf(FpsRange(12, 30), FpsRange(30, 30)), 60, listOf(fast, fast, fast)))
+    }
+
+    @Test
+    fun previewSizeIsTheSmallestLargeEnoughOneInTheChosenShape() {
+        val sizes = listOf(1920 to 1440, 1920 to 1080, 1280 to 960, 1280 to 720, 640 to 480)
+        assertEquals(1280 to 960, VideoStreamPolicy.previewSize(sizes, AspectRatio.RATIO_4_3))
+        assertEquals(1280 to 960, VideoStreamPolicy.previewSize(sizes, AspectRatio.RATIO_FULL))
+        assertEquals(1280 to 720, VideoStreamPolicy.previewSize(sizes, AspectRatio.RATIO_16_9))
+        // What the emulator's camera has, and what CameraX picked there.
+        assertEquals(1024 to 768, VideoStreamPolicy.previewSize(listOf(1856 to 1392, 1280 to 720, 1024 to 768, 640 to 480), AspectRatio.RATIO_4_3))
+        assertNull(VideoStreamPolicy.previewSize(listOf(1280 to 720), AspectRatio.RATIO_4_3))
+    }
+
+    @Test
+    fun snapshotSizeIsTheNextSmaller16By9SizeElseTheNextLarger() {
+        val sizes = listOf(4000 to 3000, 3840 to 2160, 1856 to 1392, 1280 to 720)
+        assertEquals(3840 to 2160, VideoStreamPolicy.snapshotSize(sizes, VideoResolution.RES_4K))
+        assertEquals(1280 to 720, VideoStreamPolicy.snapshotSize(sizes, VideoResolution.RES_1080P))
+        assertEquals(3840 to 2160, VideoStreamPolicy.snapshotSize(listOf(3840 to 2160), VideoResolution.RES_1080P))
+        assertNull(VideoStreamPolicy.snapshotSize(listOf(640 to 480), VideoResolution.RES_1080P))
+    }
+
+    @Test
     fun recorderQualityFollowsTheQualitySelectorFallbacks() {
         val all = RecorderQuality.entries
         assertEquals(RecorderQuality.UHD, VideoStreamPolicy.recorderQuality(VideoResolution.RES_4K, all))
