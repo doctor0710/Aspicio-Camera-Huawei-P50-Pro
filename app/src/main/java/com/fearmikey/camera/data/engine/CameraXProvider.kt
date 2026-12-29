@@ -1181,7 +1181,7 @@ class CameraXProvider(
             extender.setCaptureRequestOption(
                 android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, stabilization.videoMode
             )
-            VideoStreamPolicy.aeRange(ranges, fps)?.let {
+            VideoStreamPolicy.aeRange(withUnlisted60(ranges, info.cameraId, fps), fps)?.let {
                 extender.setCaptureRequestOption(
                     android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(it.lower, it.upper)
                 )
@@ -1349,7 +1349,15 @@ class CameraXProvider(
                 // Optimize FPS: a 60 fps setting runs at 30 while the scene is dark (LowLightFps).
                 val requested = currentPrefs.videoFrameRate.fps
                 val fps = LowLightFps.effectiveFps(requested, currentPrefs.optimizeFps, lowLightFps.throttled)
-                VideoStreamPolicy.choose(aeFpsRanges(cam), fps, streamMinFrameDurationNs).let {
+                val listed = aeFpsRanges(cam)
+                val ranges = withUnlisted60(
+                    listed, androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo).cameraId, fps
+                )
+                // The frame durations such a camera lists are its 30 fps ones.
+                val unlisted60 = ranges.size != listed.size
+                VideoStreamPolicy.choose(ranges, fps, streamMinFrameDurationNs.takeIf { !unlisted60 }).let {
+                    if (unlisted60) it.copy(reason = "${it.reason}, not listed by the camera (UnlistedFps60)") else it
+                }.let {
                     if (fps != requested) it.copy(reason = "Optimize FPS, low light: ${it.reason}") else it
                 }
             } else null
@@ -2054,6 +2062,7 @@ class CameraXProvider(
             exposureStep = exposure.exposureCompensationStep.toFloat(),
             supportsManualSensor = manualSensor,
             fps60Resolutions = FrameRateSupport.of(
+                c2.cameraId,
                 c2.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES),
                 streamMap(info),
             ),
@@ -2432,6 +2441,12 @@ class CameraXProvider(
 
     /** AE target fps ranges per camera id (characteristics never change). */
     private val aeFpsRangeCache = HashMap<String, List<VideoStreamPolicy.FpsRange>>()
+
+    /** [ranges] plus (60, 60) on a camera known to do it unlisted, when 60 fps is set. */
+    private fun withUnlisted60(ranges: List<VideoStreamPolicy.FpsRange>, cameraId: String, fps: Int?) =
+        com.fearmikey.camera.domain.model.UnlistedFps60.ranges(
+            ranges, FrameRateSupport.unlisted(cameraId), currentPrefs.videoResolution, fps
+        )
 
     private fun aeFpsRanges(cam: Camera): List<VideoStreamPolicy.FpsRange> = aeFpsRanges(cam.cameraInfo)
 
