@@ -208,6 +208,12 @@ class HybridCaptureEngine(
         )
     }
 
+    /** Always the CameraX photo, also where a single shot takes another route (HDR, Auto Night, RAW). */
+    override fun startBurst(onTaken: (Int) -> Unit, onEnd: (lastUri: String?, saved: Int, failed: Int) -> Unit) =
+        cameraXProvider.startBurst(onTaken, ::withUnderwaterFallback, onEnd)
+
+    override fun stopBurst() = cameraXProvider.stopBurst()
+
     override fun startPanorama(onSuccess: () -> Unit, onError: (Exception) -> Unit) {
         cameraXProvider.startPanorama(onSuccess, onError)
     }

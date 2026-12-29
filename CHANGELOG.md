@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Burst: in Photo mode, press the shutter and slide left to take photos until you let go, up to 50. They are plain photos, without flash, HDR, Night or Zoom Enhance, saved as BURST_ files.
 - Save folder (Settings > General): choose where new photos and videos are saved: DCIM/Camera (as before, and still the default), Pictures/Aspicio, or a folder name of your own in DCIM or Pictures. Photos and videos you already have are not moved, and Astro keeps saving to DCIM/Astro. Folders on an SD card can't be chosen.
 
 ## [1.6.0] - 2026-12-28

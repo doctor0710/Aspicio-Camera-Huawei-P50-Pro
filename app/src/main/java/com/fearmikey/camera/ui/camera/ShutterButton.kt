@@ -1,5 +1,6 @@
 package com.fearmikey.camera.ui.camera
 
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BurstMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Timelapse
@@ -53,6 +55,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -64,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.fearmikey.camera.domain.model.ShutterSlide
 import kotlinx.coroutines.launch
 
 /** Record red used by the video shutter and the recording indicator. */
@@ -107,6 +112,8 @@ private const val LONG_PRESS_MS = 300L
  *
  * A tap calls [onCapture]; holding for [LONG_PRESS_MS] calls [onLongPressStart] and [onLongPressEnd] on
  * release (QuickTake / hold to record). A null [onLongPressStart] makes a hold act as a tap.
+ * With [onBurstStart], sliding to the left before that calls it instead, and [onBurstEnd] on release,
+ * wherever the finger is by then.
  */
 @Composable
 fun ShutterButton(
@@ -124,12 +131,16 @@ fun ShutterButton(
     stopProgress: (() -> Float)? = null,
     onLongPressStart: (() -> Unit)? = null,
     onLongPressEnd: () -> Unit = {},
+    onBurstStart: (() -> Unit)? = null,
+    onBurstEnd: () -> Unit = {},
 ) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val latestCapture by rememberUpdatedState(onCapture)
     val latestLongStart by rememberUpdatedState(onLongPressStart)
     val latestLongEnd by rememberUpdatedState(onLongPressEnd)
+    val latestBurstStart by rememberUpdatedState(onBurstStart)
+    val latestBurstEnd by rememberUpdatedState(onBurstEnd)
     val latestStyle by rememberUpdatedState(style)
     val latestRecording by rememberUpdatedState(isRecording)
 
@@ -205,11 +216,35 @@ fun ShutterButton(
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown()
+                    val down = awaitFirstDown()
                     pressed = true
                     var timedOut = true
-                    val up = withTimeoutOrNull(LONG_PRESS_MS) {
-                        waitForUpOrCancellation().also { timedOut = false }
+                    var up: PointerInputChange? = null
+                    val burstStart = latestBurstStart
+                    if (burstStart == null) {
+                        up = withTimeoutOrNull(LONG_PRESS_MS) {
+                            waitForUpOrCancellation().also { timedOut = false }
+                        }
+                    } else {
+                        when (val end = awaitSlide(down)) {
+                            SlideEnd.Burst -> {
+                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                burstStart()
+                                // Also when the gesture is taken away: the burst must never go on by itself.
+                                try {
+                                    awaitRelease(down)
+                                } finally {
+                                    pressed = false
+                                    latestBurstEnd()
+                                }
+                                return@awaitEachGesture
+                            }
+                            SlideEnd.Hold -> Unit
+                            is SlideEnd.Up -> {
+                                timedOut = false
+                                up = end.change
+                            }
+                        }
                     }
                     val longStart = latestLongStart
                     when {
@@ -328,6 +363,62 @@ fun ShutterButton(
                     scaleX = pressScale
                     scaleY = pressScale
                 }
+            )
+        }
+    }
+}
+
+/** How a press that may become a burst went on. */
+private sealed interface SlideEnd {
+    data object Burst : SlideEnd
+    data object Hold : SlideEnd
+    /** Released; null when it ended off the button. */
+    data class Up(val change: PointerInputChange?) : SlideEnd
+}
+
+/** Follows a press until [ShutterSlide] has decided or it ends. Time counts from now, not from the event's clock. */
+private suspend fun AwaitPointerEventScope.awaitSlide(down: PointerInputChange): SlideEnd {
+    val startMs = SystemClock.uptimeMillis()
+    var offset = Offset.Zero
+    while (true) {
+        val heldMs = SystemClock.uptimeMillis() - startMs
+        when (ShutterSlide.decide(offset.x / density, offset.y / density, heldMs, LONG_PRESS_MS)) {
+            ShutterSlide.Press.BURST -> return SlideEnd.Burst
+            ShutterSlide.Press.HOLD -> return SlideEnd.Hold
+            ShutterSlide.Press.UNDECIDED -> Unit
+        }
+        // Wakes up at the hold time, and at its extension, also when the finger rests.
+        val untilMs = if (heldMs < LONG_PRESS_MS) LONG_PRESS_MS else LONG_PRESS_MS + ShutterSlide.LEANING_EXTRA_MS
+        val event = withTimeoutOrNull(untilMs - heldMs) { awaitPointerEvent() } ?: continue
+        val change = event.changes.firstOrNull { it.id == down.id } ?: return SlideEnd.Up(null)
+        if (!change.pressed) {
+            val onButton = change.position.x in 0f..size.width.toFloat() && change.position.y in 0f..size.height.toFloat()
+            return SlideEnd.Up(change.takeIf { onButton && !it.isConsumed }).also { change.consume() }
+        }
+        offset = change.position - down.position
+    }
+}
+
+private suspend fun AwaitPointerEventScope.awaitRelease(down: PointerInputChange) {
+    while (true) {
+        val event = awaitPointerEvent()
+        event.changes.forEach { it.consume() }
+        if (event.changes.none { it.id == down.id && it.pressed }) return
+    }
+}
+
+/** Number of photos the running burst has taken. */
+@Composable
+fun BurstCounterPill(count: Int, modifier: Modifier = Modifier) {
+    Surface(color = Color.Black.copy(alpha = 0.55f), shape = RoundedCornerShape(50), modifier = modifier) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.BurstMode, contentDescription = "Burst", tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = count.toString(),
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }

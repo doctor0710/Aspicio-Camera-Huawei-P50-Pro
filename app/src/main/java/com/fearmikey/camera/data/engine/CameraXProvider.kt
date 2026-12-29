@@ -46,6 +46,7 @@ import com.fearmikey.camera.data.engine.processing.readAssetDirect
 import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraFacings
+import com.fearmikey.camera.domain.model.BurstCapture
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.data.repository.UnderwaterPhoto
 import com.fearmikey.camera.domain.model.DynamicDepth
@@ -1660,6 +1661,73 @@ class CameraXProvider(
         }
     }
 
+    private var burst: BurstCapture? = null
+
+    override fun startBurst(onTaken: (Int) -> Unit, onEnd: (lastUri: String?, saved: Int, failed: Int) -> Unit) =
+        startBurst(onTaken, { it }, onEnd)
+
+    /** [finish] wraps what happens to every saved photo (the app's Underwater correction). */
+    fun startBurst(
+        onTaken: (Int) -> Unit,
+        finish: ((String) -> Unit) -> (String) -> Unit,
+        onEnd: (lastUri: String?, saved: Int, failed: Int) -> Unit,
+    ) {
+        if (burst != null || currentMode != CameraMode.PHOTO || imageCapture == null) {
+            onEnd(null, 0, 0)
+            return
+        }
+        // A long shutter set by hand is switched on for every photo (withSetShutter): one at a time.
+        val shutter = currentProConfig.shutterSpeedNs?.takeIf { isProMode }
+        val run = if (shutter != null && ViewfinderExposure.isSimulated(shutter)) BurstCapture(maxOpen = 1) else BurstCapture()
+        burst = run
+        setFlashMode(FlashMode.OFF)
+        val startedMs = android.os.SystemClock.elapsedRealtime()
+        var taken = 0
+        var lastTakenMs = startedMs
+        var lastUri: String? = null
+
+        fun next() {
+            while (run.takeNext()) {
+                val onSuccess = finish { uri ->
+                    lastUri = uri
+                    run.onSaved()
+                    next()
+                }
+                val onError = { e: Exception ->
+                    Log.w(TAG, "Burst photo failed", e)
+                    run.onFailed()
+                    next()
+                }
+                val onShot = {
+                    lastTakenMs = android.os.SystemClock.elapsedRealtime()
+                    onTaken(++taken)
+                    run.onTaken()
+                    next()
+                }
+                withSetShutter {
+                    val extra = extraCrop()
+                    if (extra > 1f) captureExtendedZoomPhoto(extra, onSuccess, onError, "BURST", onShot)
+                    else captureSinglePhoto(onSuccess, onError, "BURST", onShot)
+                }
+            }
+            if (run.finished && burst === run) {
+                burst = null
+                setFlashMode(currentPrefs.effectiveFlashMode)
+                Log.i(
+                    TAG,
+                    "Burst: ${run.saved} photos saved, ${run.failed} failed, $taken taken in ${lastTakenMs - startedMs} ms, " +
+                        "all saved after ${android.os.SystemClock.elapsedRealtime() - startedMs} ms"
+                )
+                onEnd(lastUri, run.saved, run.failed)
+            }
+        }
+        next()
+    }
+
+    override fun stopBurst() {
+        burst?.stop()
+    }
+
     private var videoCompletedCallback: ((String) -> Unit)? = null
     /** Error side of [stopSlowMoVideo]; when unset, a failed finalize goes to the start callback. */
     private var videoStopErrorCallback: ((Exception) -> Unit)? = null
@@ -2658,7 +2726,10 @@ class CameraXProvider(
         cancelPanorama()
     }
 
-    private fun captureSinglePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    /** [onTaken]: the exposure began, the photo is still to be read out and saved. */
+    private fun captureSinglePhoto(
+        onSuccess: (String) -> Unit, onError: (Exception) -> Unit, prefix: String = "IMG", onTaken: () -> Unit = {},
+    ) {
         val capture = imageCapture ?: run {
             setShutterDone()
             onError(IllegalStateException("Camera not ready"))
@@ -2673,13 +2744,15 @@ class CameraXProvider(
         val outputOptions = ImageCapture.OutputFileOptions.Builder(
             context.contentResolver,
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            mediaSaver.newPhotoValues()
+            mediaSaver.newPhotoValues(prefix)
         ).setMetadata(metadata).build()
 
         capture.takePicture(
             outputOptions,
             mainExecutor,
             object : ImageCapture.OnImageSavedCallback {
+                override fun onCaptureStarted() = onTaken()
+
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     setShutterDone()
                     val uri = outputFileResults.savedUri
@@ -2700,7 +2773,9 @@ class CameraXProvider(
      * the JPEG is decoded (a few MP instead of a 50 MP frame), and it is scaled to the
      * viewfinder crop's size, at most [EXTENDED_ZOOM_MAX_PIXELS] (it holds no more detail).
      */
-    private fun captureExtendedZoomPhoto(extra: Float, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    private fun captureExtendedZoomPhoto(
+        extra: Float, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, prefix: String = "IMG", onTaken: () -> Unit = {},
+    ) {
         val capture = imageCapture ?: run {
             setShutterDone()
             onError(IllegalStateException("Camera not ready"))
@@ -2708,12 +2783,14 @@ class CameraXProvider(
         }
         val location = locationProvider()
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureStarted() = onTaken()
+
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
                 scope.launch(Dispatchers.Default) {
                     try {
                         val photo = try { decodeExtendedZoomCrop(image, extra) } finally { image.close() }
-                        val uri = mediaSaver.saveJpeg(photo, "IMG", location)
+                        val uri = mediaSaver.saveJpeg(photo, prefix, location)
                         photo.recycle()
                         withContext(Dispatchers.Main) {
                             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))

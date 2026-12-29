@@ -31,6 +31,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Scan**: documents with a live page outline, perspective correction (corner editor with a magnifier) and four looks: Auto (shadows and tint removed), Grayscale, B&W and Original.
 - **Panorama**: tap and sweep; image-tracked cylindrical capture with a live 360° preview strip and level guide, auto-stop at a full circle, and a native C++ stitcher (focal self-calibration, pairwise refinement, drift leveling, gain matching, min-cost seams, multi-band blending).
 - **Video** with audio, pause/resume and snapshots. **QuickTake**: long-press the shutter in Photo mode.
+- **Burst**: in Photo mode, press the shutter and slide left; photos are taken until you let go (up to 50).
 - **Slow motion** on devices with constrained high-speed capture: 1/4x (120 fps) or 1/8x (240 fps) where supported, with a live viewfinder while recording; files play back in slow motion in any player.
 - **Manual controls**: a tool row with exposure compensation, ISO and shutter (logarithmic dials), manual focus and white-balance presets; each tool opens a sliding tick dial above the shutter. Applied live without restarting the camera; shutter speeds slower than 1/30 s keep the viewfinder smooth and show their brightness, and only the photo uses the long exposure.
 - **Tap to focus**: tap the viewfinder to focus and expose for that spot; a small marker shows the focus is held until you turn the camera away. If nothing sharp is found, the spot is still used for exposure and autofocus carries on.

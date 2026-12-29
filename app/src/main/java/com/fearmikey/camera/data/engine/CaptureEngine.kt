@@ -40,6 +40,17 @@ interface CaptureEngine {
     fun setMode(mode: CameraMode)
     fun applySettings(prefs: UserPreferences)
     fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
+
+    /**
+     * Photo mode: takes one photo after another until [stopBurst] or BurstCapture.MAX_SHOTS. Plain
+     * photos as the camera delivers them, without flash, HDR, Night or Zoom Enhance. Main thread:
+     * [onTaken] with every photo taken (their number so far), then [onEnd] exactly once, when all
+     * are saved: the last one's URI (null when none was), how many were saved and how many failed.
+     */
+    fun startBurst(onTaken: (Int) -> Unit, onEnd: (lastUri: String?, saved: Int, failed: Int) -> Unit)
+
+    /** Takes no more photos; those already taken are still saved. Does nothing without a burst. */
+    fun stopBurst()
     fun startPanorama(onSuccess: () -> Unit, onError: (Exception) -> Unit)
     fun stopPanorama(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
     fun startSlowMoVideo(onSuccess: () -> Unit, onError: (Exception) -> Unit)
