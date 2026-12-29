@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- The setup now asks for notifications together with the camera and microphone (Android 13 and up), so the quiet What's new notification after an update is on unless you decline. If you have already done the setup, turn it on in Settings > Advanced > What's new notifications.
+
 ## [1.7.0] - 2026-12-29
 
 ### Added
