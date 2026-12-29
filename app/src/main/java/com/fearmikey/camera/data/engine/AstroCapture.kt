@@ -129,6 +129,7 @@ class AstroCapture(
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
+                    CaptureSilencer.mute(camera, vibrationOnly = true)
                     if (stopping) finishWhenSaved() else configure(camera)
                 }
 

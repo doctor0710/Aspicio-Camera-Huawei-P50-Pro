@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Improved
+
+- Notifications, calls and alarms no longer make a sound or vibrate while you record a video or take a photo, so they can't end up in the video or shake the shot. They still arrive, and everything is back to normal right after. Astro and Time lapse, which can run for hours, only stop the vibration, so an alarm still rings.
+
 ## [1.7.0] - 2026-12-29
 
 ### Added

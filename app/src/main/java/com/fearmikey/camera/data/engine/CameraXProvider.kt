@@ -81,6 +81,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -112,6 +113,10 @@ class CameraXProvider(
     private var videoCapture: VideoCapture<Recorder>? = null
     /** Main thread writes; the camera and zoom threads only check for null. */
     @Volatile private var activeRecording: Recording? = null
+    /** No notification sounds or vibration during captures. */
+    private val silencer = CaptureSilencer<android.hardware.camera2.CameraDevice>(
+        Dispatchers.IO.limitedParallelism(1).asExecutor()
+    ) { camera, mute -> if (mute) CaptureSilencer.mute(camera) else CaptureSilencer.unmute(camera) }
     private var imageAnalysis: ImageAnalysis? = null
     private var gestureAnalyzer: GestureAnalyzer? = null
     /** The bound scanner (it owns a thread: close it when replaced). Main thread. */
@@ -519,6 +524,7 @@ class CameraXProvider(
         val preview = keptPreview ?: run {
             val previewBuilder = Preview.Builder().setResolutionSelector(previewResolutionSelector)
             applyFocusOptions(previewBuilder)
+            watchDevice(previewBuilder)
             attachSceneMonitor(previewBuilder, spec.preview.lowLightMonitor)
             sensorFaces.configure(previewBuilder, lastCameraSelector)
             if (spec.video) startVideoOptions(previewBuilder, provider, cameraSelector, spec.appStabilizer)
@@ -1141,6 +1147,19 @@ class CameraXProvider(
         })
     }
 
+    /** The open camera, for [silencer]. The listener stays the same: CameraX may keep the camera open across binds. */
+    private val deviceListener = object : android.hardware.camera2.CameraDevice.StateCallback() {
+        override fun onOpened(camera: android.hardware.camera2.CameraDevice) = silencer.opened(camera)
+        override fun onClosed(camera: android.hardware.camera2.CameraDevice) = silencer.closed(camera)
+        override fun onDisconnected(camera: android.hardware.camera2.CameraDevice) = silencer.closed(camera)
+        override fun onError(camera: android.hardware.camera2.CameraDevice, error: Int) = silencer.closed(camera)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun watchDevice(builder: Preview.Builder) {
+        Camera2Interop.Extender(builder).setDeviceStateCallback(deviceListener)
+    }
+
     private fun onSessionReady() {
         appStabilizerMayHaveChanged()
         warmUpAppStabilizer()
@@ -1501,6 +1520,7 @@ class CameraXProvider(
 
     /** The photo's frame is in (or failed): the viewfinder gets its fast exposure back. Main thread. */
     private fun setShutterDone() {
+        silencer.end(CaptureSilencer.Capture.PHOTO)
         if (!shootingWithSetShutter) return
         shootingWithSetShutter = false
         applyProConfigLive()
@@ -1755,6 +1775,7 @@ class CameraXProvider(
             onError(Exception("Unable to start panorama", e))
             return
         }
+        silencer.begin(CaptureSilencer.Capture.PANORAMA)
         applyProConfigLive() // AE/AWB lock
         onSuccess()
     }
@@ -1769,6 +1790,7 @@ class CameraXProvider(
         analysisExecutor.execute {
             val session = panoramaSession ?: return@execute
             panoramaSession = null
+            silencer.end(CaptureSilencer.Capture.PANORAMA)
             mainExecutor.execute { applyProConfigLive() } // release AE/AWB lock
             scope.launch(Dispatchers.Default) {
                 try {
@@ -1796,8 +1818,10 @@ class CameraXProvider(
     private fun cancelPanorama() {
         if (!isPanoramaActive) return
         analysisExecutor.execute {
-            panoramaSession?.close()
+            val session = panoramaSession ?: return@execute
+            session.close()
             panoramaSession = null
+            silencer.end(CaptureSilencer.Capture.PANORAMA)
         }
     }
 
@@ -1861,10 +1885,12 @@ class CameraXProvider(
 
         val startedAt = SystemClock.elapsedRealtime()
         val framesBefore = deliveredFrames
+        silencer.begin(CaptureSilencer.Capture.RECORDING)
         val recording = pending.start(mainExecutor) { recordEvent ->
             when (recordEvent) {
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
+                    silencer.end(CaptureSilencer.Capture.RECORDING)
                     stabilizer?.endClip()
                     data?.stop()
                     if (clipData === data) clipData = null
@@ -2747,6 +2773,7 @@ class CameraXProvider(
             mediaSaver.newPhotoValues(prefix)
         ).setMetadata(metadata).build()
 
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(
             outputOptions,
             mainExecutor,
@@ -2782,6 +2809,7 @@ class CameraXProvider(
             return
         }
         val location = locationProvider()
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureStarted() = onTaken()
 
@@ -2863,6 +2891,7 @@ class CameraXProvider(
             return
         }
         val mirror = currentPrefs.mirrorSelfies && isFrontCamera
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
@@ -3096,6 +3125,7 @@ class CameraXProvider(
         val iso = previewIso
         val shutterAt = System.currentTimeMillis()
 
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
