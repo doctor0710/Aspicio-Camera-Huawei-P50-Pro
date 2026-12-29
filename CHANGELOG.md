@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Save folder (Settings > General): Portrait, Night, Slow motion, Time lapse, Video, Panorama, Long exposure and Scan can each have a folder of their own. Until you choose one, they go to the main folder as before. Files you already have are not moved, and Astro keeps saving to DCIM/Astro.
+
 ## [1.7.0] - 2026-12-29
 
 ### Added

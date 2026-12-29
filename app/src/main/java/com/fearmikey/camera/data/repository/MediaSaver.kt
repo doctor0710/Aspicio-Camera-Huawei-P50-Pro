@@ -10,9 +10,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.PhotoMetadata
 import com.fearmikey.camera.domain.model.PhotoType
-import com.fearmikey.camera.domain.model.SaveFolder
+import com.fearmikey.camera.domain.model.SaveFolders
 import com.fearmikey.camera.domain.model.exifOrientation
 import java.io.File
 import java.text.SimpleDateFormat
@@ -21,25 +22,27 @@ import java.util.Locale
 
 /**
  * Single place that writes processed images to MediaStore, in the folder chosen in the settings
- * ([saveFolder], asked as each save starts; DCIM/Camera by default).
+ * for the kind of file ([saveFolders], asked as each save starts; DCIM/Camera by default).
  * Files are inserted as pending so galleries never see half-written JPEGs, and
  * basic EXIF (date, camera model, optional GPS) is written afterwards.
  */
 class MediaSaver(
     private val context: Context,
-    private val saveFolder: () -> SaveFolder = { SaveFolder.DEFAULT },
+    private val saveFolders: () -> SaveFolders = { SaveFolders() },
 ) {
 
-    /** RELATIVE_PATH for a new photo or video: DCIM/Camera when a file sits where the chosen folder would go. */
-    private fun relativePath(): String {
-        val folder = saveFolder()
+    /** RELATIVE_PATH for a new photo or video of this [kind]; another folder when a file sits where the chosen one would go. */
+    private fun relativePath(kind: MediaKind): String {
+        val folders = saveFolders()
         @Suppress("DEPRECATION") // only looked at; saving goes through MediaStore
-        val blocked = File(Environment.getExternalStorageDirectory(), folder.relativePath).isFile
-        if (blocked) Log.w(TAG, "${folder.relativePath} is a file: saving to ${SaveFolder.DEFAULT.relativePath}")
-        return (if (blocked) SaveFolder.DEFAULT else folder).relativePath
+        val folder = folders.usableFolder(kind) { File(Environment.getExternalStorageDirectory(), it.relativePath).isFile }
+        val chosen = folders.folderFor(kind)
+        if (folder != chosen) Log.w(TAG, "${chosen.relativePath} is a file: saving to ${folder.relativePath}")
+        return folder.relativePath
     }
 
     /**
+     * [kind]: what the photo is, which decides its folder.
      * [userComment]: optional EXIF user comment (Portrait's capture note).
      * [takenAt]: when the photo was taken (epoch ms), used for the file name, MediaStore's
      * DATE_TAKEN and the EXIF dates. Photos finished in the background should pass their shutter
@@ -52,6 +55,7 @@ class MediaSaver(
      */
     fun saveJpeg(
         bitmap: Bitmap,
+        kind: MediaKind,
         prefix: String,
         location: Location? = null,
         quality: Int = 95,
@@ -68,7 +72,7 @@ class MediaSaver(
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(kind))
             put(MediaStore.MediaColumns.DATE_TAKEN, now)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -98,6 +102,7 @@ class MediaSaver(
      */
     fun saveCameraJpeg(
         jpeg: java.nio.ByteBuffer,
+        kind: MediaKind,
         prefix: String,
         location: Location?,
         rotationDegrees: Int,
@@ -105,7 +110,7 @@ class MediaSaver(
         takenAt: Long = System.currentTimeMillis(),
     ): Uri? {
         val name = "${prefix}_" + FILE_DATE.format(Date(takenAt))
-        val values = newPhotoValues(prefix).apply {
+        val values = newPhotoValues(kind, prefix).apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.jpg")
             put(MediaStore.MediaColumns.DATE_TAKEN, takenAt)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -162,17 +167,17 @@ class MediaSaver(
     }
 
     /** Builds MediaStore values for a new photo written by CameraX itself. */
-    fun newPhotoValues(prefix: String = "IMG"): ContentValues = ContentValues().apply {
+    fun newPhotoValues(kind: MediaKind, prefix: String = "IMG"): ContentValues = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date()))
         put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
+        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(kind))
     }
 
     /** Builds MediaStore values for a new video. */
-    fun newVideoValues(prefix: String = "VID"): ContentValues = ContentValues().apply {
+    fun newVideoValues(kind: MediaKind, prefix: String = "VID"): ContentValues = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date()))
         put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
+        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(kind))
     }
 
     private fun writeExif(

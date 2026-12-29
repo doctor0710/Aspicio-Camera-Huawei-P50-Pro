@@ -60,6 +60,7 @@ import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FeatureSupport
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
+import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.SaveFolder
 import com.fearmikey.camera.domain.model.UserPreferences
@@ -73,7 +74,8 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceDenoise
 import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
-import com.fearmikey.camera.ui.settings.SaveFolderDialog
+import com.fearmikey.camera.ui.settings.SaveFoldersDialog
+import com.fearmikey.camera.ui.settings.saveFoldersSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,6 +123,8 @@ private val ThirdPartyLicenses = listOf(
 data class SettingsActions(
     val onToggle: (SettingToggle, Boolean) -> Unit = { _, _ -> },
     val onSaveFolder: (SaveFolder) -> Unit = {},
+    /** A folder for one kind of photo or video; null = same as the main folder. */
+    val onKindSaveFolder: (MediaKind, SaveFolder?) -> Unit = { _, _ -> },
     val onGridMode: (GridMode) -> Unit = {},
     val onVolumeKeyAction: (VolumeKeyAction) -> Unit = {},
     val onPhotoResolution: (ResolutionMode) -> Unit = {},
@@ -226,6 +230,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     },
                     onSaveFolder = { scope.launch { repository.updateSaveFolder(it) } },
+                    onKindSaveFolder = { kind, folder -> scope.launch { repository.updateSaveFolder(kind, folder) } },
                     onGridMode = { scope.launch { repository.updateGridMode(it) } },
                     onVolumeKeyAction = { scope.launch { repository.updateVolumeKeyAction(it) } },
                     onPhotoResolution = { scope.launch { repository.updateResolution(it) } },
@@ -335,7 +340,7 @@ fun SettingsList(
         SettingsDialog.LICENSE -> LicenseDialog(onViewFull = { actions.onOpenUrl(AppLinks.LICENSE); close() }, onDismiss = close)
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
         SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", VideoCodec.entries, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
-        SettingsDialog.SAVE_FOLDER -> SaveFolderDialog(prefs.saveFolder, onSelect = { actions.onSaveFolder(it); close() }, onDismiss = close)
+        SettingsDialog.SAVE_FOLDER -> SaveFoldersDialog(prefs.saveFolders, onMain = actions.onSaveFolder, onKind = actions.onKindSaveFolder, onDismiss = close)
         null -> Unit
     }
 
@@ -358,8 +363,8 @@ fun SettingsList(
             SettingsGroup("General") {
                 SettingsItem(Icons.Outlined.LocationOn, "Save location", "Add GPS coordinates to photos and videos. Other apps may be able to view this information.", prefs.locationTagging, onCheckedChange = { toggle(SettingToggle.LOCATION, it) })
                 SettingsItem(Icons.Outlined.MusicNote, "Camera sounds", "Shutter, timer and recording sounds", prefs.cameraSounds, onCheckedChange = { toggle(SettingToggle.CAMERA_SOUNDS, it) })
-                SettingsItem(Icons.Outlined.SdStorage, "Device storage", "$freeSpace · Saved to ${prefs.saveFolder.relativePath}")
-                SettingsItem(Icons.Outlined.Folder, "Save folder", "${prefs.saveFolder.relativePath} · for new photos and videos. The ones you already have are not moved.", onClick = { dialog = SettingsDialog.SAVE_FOLDER })
+                SettingsItem(Icons.Outlined.SdStorage, "Device storage", "$freeSpace · Saved to ${prefs.saveFolders.main.relativePath}")
+                SettingsItem(Icons.Outlined.Folder, "Save folder", "${saveFoldersSummary(prefs.saveFolders)} · for new photos and videos. The ones you already have are not moved.", onClick = { dialog = SettingsDialog.SAVE_FOLDER })
                 SettingsItem(Icons.Outlined.QrCodeScanner, "Scan QR codes & barcodes", "Outline codes in view and suggest an action (Photo mode). Also scan from an image. Decoded on-device.", prefs.scanQrCodes, onCheckedChange = { toggle(SettingToggle.SCAN_CODES, it) })
             }
         }
