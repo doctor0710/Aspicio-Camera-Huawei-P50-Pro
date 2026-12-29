@@ -61,6 +61,7 @@ import com.fearmikey.camera.domain.model.FeatureSupport
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.ResolutionMode
+import com.fearmikey.camera.domain.model.SaveFolder
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoFrameRate
@@ -72,6 +73,7 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceDenoise
 import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
+import com.fearmikey.camera.ui.settings.SaveFolderDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,7 +105,7 @@ enum class SettingToggle {
 private enum class SettingsDialog {
     GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
-    VIDEO_CODEC,
+    VIDEO_CODEC, SAVE_FOLDER,
 }
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
@@ -118,6 +120,7 @@ private val ThirdPartyLicenses = listOf(
 /** Every action the settings list can trigger; keeps the list composable previewable. */
 data class SettingsActions(
     val onToggle: (SettingToggle, Boolean) -> Unit = { _, _ -> },
+    val onSaveFolder: (SaveFolder) -> Unit = {},
     val onGridMode: (GridMode) -> Unit = {},
     val onVolumeKeyAction: (VolumeKeyAction) -> Unit = {},
     val onPhotoResolution: (ResolutionMode) -> Unit = {},
@@ -222,6 +225,7 @@ class SettingsActivity : ComponentActivity() {
                             }
                         }
                     },
+                    onSaveFolder = { scope.launch { repository.updateSaveFolder(it) } },
                     onGridMode = { scope.launch { repository.updateGridMode(it) } },
                     onVolumeKeyAction = { scope.launch { repository.updateVolumeKeyAction(it) } },
                     onPhotoResolution = { scope.launch { repository.updateResolution(it) } },
@@ -331,6 +335,7 @@ fun SettingsList(
         SettingsDialog.LICENSE -> LicenseDialog(onViewFull = { actions.onOpenUrl(AppLinks.LICENSE); close() }, onDismiss = close)
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
         SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", VideoCodec.entries, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
+        SettingsDialog.SAVE_FOLDER -> SaveFolderDialog(prefs.saveFolder, onSelect = { actions.onSaveFolder(it); close() }, onDismiss = close)
         null -> Unit
     }
 
@@ -353,7 +358,8 @@ fun SettingsList(
             SettingsGroup("General") {
                 SettingsItem(Icons.Outlined.LocationOn, "Save location", "Add GPS coordinates to photos and videos. Other apps may be able to view this information.", prefs.locationTagging, onCheckedChange = { toggle(SettingToggle.LOCATION, it) })
                 SettingsItem(Icons.Outlined.MusicNote, "Camera sounds", "Shutter, timer and recording sounds", prefs.cameraSounds, onCheckedChange = { toggle(SettingToggle.CAMERA_SOUNDS, it) })
-                SettingsItem(Icons.Outlined.SdStorage, "Device storage", "$freeSpace · Saved to DCIM/Camera")
+                SettingsItem(Icons.Outlined.SdStorage, "Device storage", "$freeSpace · Saved to ${prefs.saveFolder.relativePath}")
+                SettingsItem(Icons.Outlined.Folder, "Save folder", "${prefs.saveFolder.relativePath} · for new photos and videos. The ones you already have are not moved.", onClick = { dialog = SettingsDialog.SAVE_FOLDER })
                 SettingsItem(Icons.Outlined.QrCodeScanner, "Scan QR codes & barcodes", "Outline codes in view and suggest an action (Photo mode). Also scan from an image. Decoded on-device.", prefs.scanQrCodes, onCheckedChange = { toggle(SettingToggle.SCAN_CODES, it) })
             }
         }

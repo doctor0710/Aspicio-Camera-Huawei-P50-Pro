@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CameraModes
@@ -224,12 +225,17 @@ open class MainActivity : ComponentActivity() {
             }
         }
         val processor = ImageProcessor(this)
-        val mediaSaver = MediaSaver(this)
+        val userPreferencesRepository = UserPreferencesRepository(this)
+        val mediaSaver = MediaSaver(this, saveFolder = {
+            val state = if (::viewModel.isInitialized) viewModel.uiState.value else null
+            // Over the lock screen the camera shows before the settings are read: a shot that early waits for them.
+            if (state?.preferencesLoaded == true) state.userPreferences.saveFolder
+            else runBlocking { userPreferencesRepository.saveFolder() }
+        })
         val cameraXProvider = CameraXProvider(this, processor, mediaSaver, geotag)
         val camera2Provider = Camera2Provider(this, processor, mediaSaver, geotag)
         val hybridCaptureEngine = HybridCaptureEngine(cameraXProvider, camera2Provider)
         val mediaRepository = MediaRepository(this)
-        val userPreferencesRepository = UserPreferencesRepository(this)
         viewModel = CameraViewModel(
             hybridCaptureEngine, mediaRepository, userPreferencesRepository, secureSession = isSecureCamera,
             deviceChecker = DeviceChecker(this, processor),
