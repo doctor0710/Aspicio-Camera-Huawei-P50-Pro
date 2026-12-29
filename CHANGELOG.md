@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Save folder (Settings > General): choose where new photos and videos are saved: DCIM/Camera (as before, and still the default), Pictures/Aspicio, or a folder name of your own in DCIM or Pictures. Photos and videos you already have are not moved, and Astro keeps saving to DCIM/Astro. Folders on an SD card can't be chosen.
+
 ## [1.6.0] - 2026-12-28
 
 ### Added

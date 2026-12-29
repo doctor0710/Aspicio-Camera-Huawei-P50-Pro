@@ -24,6 +24,8 @@ class UserPreferencesRepository(private val context: Context) {
         val VIDEO_RESOLUTION = stringPreferencesKey("video_resolution")
         val SHOW_LEVELER = booleanPreferencesKey("show_leveler")
         val LOCATION_TAGGING = booleanPreferencesKey("location_tagging")
+        /** [SaveFolder.relativePath]. */
+        val SAVE_FOLDER = stringPreferencesKey("save_folder")
         /** Legacy boolean, only read to migrate to [VOLUME_KEY_ACTION]. */
         val VOLUME_KEY_SHUTTER = booleanPreferencesKey("volume_key_shutter")
         val TIMER = stringPreferencesKey("timer")
@@ -112,6 +114,7 @@ class UserPreferencesRepository(private val context: Context) {
                 videoResolution = enumOr(preferences[PreferencesKeys.VIDEO_RESOLUTION], VideoResolution.RES_1080P),
                 showLeveler = preferences[PreferencesKeys.SHOW_LEVELER] ?: true,
                 locationTagging = preferences[PreferencesKeys.LOCATION_TAGGING] ?: false,
+                saveFolder = SaveFolder.fromStored(preferences[PreferencesKeys.SAVE_FOLDER]),
                 timer = enumOr(preferences[PreferencesKeys.TIMER], TimerMode.OFF),
                 // Never set (or unreadable): Auto Night, the default.
                 lightMode = preferences[PreferencesKeys.LIGHT_MODE].let { stored ->
@@ -282,6 +285,15 @@ class UserPreferencesRepository(private val context: Context) {
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         context.dataStore.edit { it[key] = value }
     }
+
+    suspend fun updateSaveFolder(folder: SaveFolder) = put(PreferencesKeys.SAVE_FOLDER, folder.relativePath)
+
+    /** The stored folder alone, for a save that starts before the first [userPreferencesFlow] value. */
+    suspend fun saveFolder(): SaveFolder = SaveFolder.fromStored(
+        context.dataStore.data
+            .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+            .first()[PreferencesKeys.SAVE_FOLDER]
+    )
 
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
     suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)

@@ -7,10 +7,12 @@ import android.location.Location
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.fearmikey.camera.domain.model.PhotoMetadata
 import com.fearmikey.camera.domain.model.PhotoType
+import com.fearmikey.camera.domain.model.SaveFolder
 import com.fearmikey.camera.domain.model.exifOrientation
 import java.io.File
 import java.text.SimpleDateFormat
@@ -18,11 +20,24 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Single place that writes processed images to MediaStore (DCIM/Camera).
+ * Single place that writes processed images to MediaStore, in the folder chosen in the settings
+ * ([saveFolder], asked as each save starts; DCIM/Camera by default).
  * Files are inserted as pending so galleries never see half-written JPEGs, and
  * basic EXIF (date, camera model, optional GPS) is written afterwards.
  */
-class MediaSaver(private val context: Context) {
+class MediaSaver(
+    private val context: Context,
+    private val saveFolder: () -> SaveFolder = { SaveFolder.DEFAULT },
+) {
+
+    /** RELATIVE_PATH for a new photo or video: DCIM/Camera when a file sits where the chosen folder would go. */
+    private fun relativePath(): String {
+        val folder = saveFolder()
+        @Suppress("DEPRECATION") // only looked at; saving goes through MediaStore
+        val blocked = File(Environment.getExternalStorageDirectory(), folder.relativePath).isFile
+        if (blocked) Log.w(TAG, "${folder.relativePath} is a file: saving to ${SaveFolder.DEFAULT.relativePath}")
+        return (if (blocked) SaveFolder.DEFAULT else folder).relativePath
+    }
 
     /**
      * [userComment]: optional EXIF user comment (Portrait's capture note).
@@ -53,7 +68,7 @@ class MediaSaver(private val context: Context) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
             put(MediaStore.MediaColumns.DATE_TAKEN, now)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
@@ -150,14 +165,14 @@ class MediaSaver(private val context: Context) {
     fun newPhotoValues(prefix: String = "IMG"): ContentValues = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date()))
         put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
     }
 
     /** Builds MediaStore values for a new video. */
     fun newVideoValues(prefix: String = "VID"): ContentValues = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date()))
         put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
     }
 
     private fun writeExif(
@@ -226,7 +241,6 @@ class MediaSaver(private val context: Context) {
         private val GPS_DATE = SimpleDateFormat("yyyy:MM:dd", Locale.US).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
         }
-        const val RELATIVE_PATH = "DCIM/Camera"
         private val FILE_DATE = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
         private val EXIF_DATE = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
     }
