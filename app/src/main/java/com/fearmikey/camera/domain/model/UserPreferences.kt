@@ -42,6 +42,8 @@ data class UserPreferences(
     /** Narrow the microphones toward the zoomed-in subject where the recording path allows it. */
     val audioZoom: Boolean = false,
     val recordAudio: Boolean = true,
+    /** Loudness of a video's sound against the microphone's, in dB (see [MicLevel]); CameraX recordings only. */
+    val micLevelDb: Int = MicLevel.DEFAULT_DB,
     val volumeKeyAction: VolumeKeyAction = VolumeKeyAction.SHUTTER,
     val scanQrCodes: Boolean = true,
     val doubleTapSwitch: Boolean = true,
