@@ -32,7 +32,7 @@ data class UserPreferences(
     val richColor: Boolean = false,
     val videoFrameRate: VideoFrameRate = VideoFrameRate.AUTO,
     /** Video format for recordings (see [VideoCodec], applied per path by [VideoEncodingPolicy]). */
-    val videoCodec: VideoCodec = VideoCodec.H264,
+    val videoCodec: VideoCodec = VideoCodec.HEVC,
     /** Video mode records 10-bit HDR (HLG) where the camera supports it ([VideoEncodingPolicy.hdrFor]). */
     val hdrVideo: Boolean = false,
     /** Video set to 60 fps drops to 30 fps in low light (see [LowLightFps]). */
