@@ -9,8 +9,8 @@ data class UserPreferences(
     /** "Framing hints": horizon and top-down levels. */
     val showLeveler: Boolean = true,
     val locationTagging: Boolean = false,
-    /** Folder for new photos and videos, not Astro's (see [SaveFolder]); read by MediaSaver as each save starts. */
-    val saveFolder: SaveFolder = SaveFolder.DEFAULT,
+    /** Folders for new photos and videos, not Astro's (see [SaveFolders]); read by MediaSaver as each save starts. */
+    val saveFolders: SaveFolders = SaveFolders(),
     val cameraSounds: Boolean = true,
     val gridMode: GridMode = GridMode.OFF,
     val mirrorSelfies: Boolean = false,

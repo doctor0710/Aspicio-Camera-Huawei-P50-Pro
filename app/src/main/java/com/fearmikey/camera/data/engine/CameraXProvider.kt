@@ -55,6 +55,7 @@ import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
+import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.PanoramaProgress
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PortraitAperture
@@ -1811,7 +1812,7 @@ class CameraXProvider(
                     val bitmap = session.stitch() ?: throw PanoramaTooShortException()
                     session.close()
                     val uri = try {
-                        mediaSaver.saveJpeg(bitmap, "PANO", location)
+                        mediaSaver.saveJpeg(bitmap, MediaKind.PANORAMA, "PANO", location)
                     } finally {
                         bitmap.recycle()
                     }
@@ -1877,7 +1878,7 @@ class CameraXProvider(
             return
         }
 
-        val videoValues = mediaSaver.newVideoValues()
+        val videoValues = mediaSaver.newVideoValues(MediaKind.VIDEO)
         val outputOptions = MediaStoreOutputOptions
             .Builder(context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(videoValues)
@@ -2328,7 +2329,7 @@ class CameraXProvider(
         val location = locationProvider()
         scope.launch(Dispatchers.IO) {
             val uri = try {
-                mediaSaver.saveJpeg(page, "SCAN", location)
+                mediaSaver.saveJpeg(page, MediaKind.SCAN, "SCAN", location)
             } catch (e: Exception) {
                 Log.e(TAG, "Saving the scan failed", e)
                 null
@@ -2787,7 +2788,7 @@ class CameraXProvider(
         val outputOptions = ImageCapture.OutputFileOptions.Builder(
             context.contentResolver,
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            mediaSaver.newPhotoValues(prefix)
+            mediaSaver.newPhotoValues(MediaKind.PHOTO, prefix)
         ).setMetadata(metadata).build()
 
         silencer.begin(CaptureSilencer.Capture.PHOTO)
@@ -2835,7 +2836,7 @@ class CameraXProvider(
                 scope.launch(Dispatchers.Default) {
                     try {
                         val photo = try { decodeExtendedZoomCrop(image, extra) } finally { image.close() }
-                        val uri = mediaSaver.saveJpeg(photo, prefix, location)
+                        val uri = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, prefix, location)
                         photo.recycle()
                         withContext(Dispatchers.Main) {
                             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
@@ -2993,7 +2994,7 @@ class CameraXProvider(
                     // (thumbnail) item of the pair.
                     if (keepOriginal) {
                         mediaSaver.saveJpeg(
-                            bitmap, "PORTRAIT_ORIGINAL", location,
+                            bitmap, MediaKind.PORTRAIT, "PORTRAIT_ORIGINAL", location,
                             userComment = PortraitSegmenter.captureNote(faces, strength, focus = tapped),
                             takenAt = shutterAt,
                         )
@@ -3031,7 +3032,7 @@ class CameraXProvider(
                             "${bitmap.width}x${bitmap.height}, $elapsed ms"
                     )
                     val saved = mediaSaver.saveJpeg(
-                        portrait, "PORTRAIT", location,
+                        portrait, MediaKind.PORTRAIT, "PORTRAIT", location,
                         userComment = PortraitSegmenter.captureNote(
                             faces, strength, elapsed, result, liveBlurTiming, focus = tapped
                         ),
@@ -3052,7 +3053,7 @@ class CameraXProvider(
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
         }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
-            saveUnprocessed(image, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
+            saveUnprocessed(image, MediaKind.PORTRAIT, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
         })
     }
 
@@ -3062,6 +3063,7 @@ class CameraXProvider(
      */
     private suspend fun saveUnprocessed(
         image: ImageProxy,
+        kind: MediaKind,
         prefix: String,
         location: Location?,
         takenAt: Long,
@@ -3072,7 +3074,7 @@ class CameraXProvider(
         val uri = if (!PhotoColor.isJpegFormat(image.format)) null else {
             Log.w(TAG, "Saving the camera's JPEG as it is (${image.width}x${image.height})")
             val jpeg = image.planes[0].buffer.duplicate().apply { rewind() }
-            mediaSaver.saveCameraJpeg(jpeg, prefix, location, image.imageInfo.rotationDegrees, mirrored, takenAt)
+            mediaSaver.saveCameraJpeg(jpeg, kind, prefix, location, image.imageInfo.rotationDegrees, mirrored, takenAt)
         }
         withContext(Dispatchers.Main) {
             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
@@ -3152,10 +3154,10 @@ class CameraXProvider(
                         // photo is finished long after the next shots.
                         val binned = try {
                             processor.processPixelBinning(image, prefs.limits.maxDecodePixels)?.let { cropToViewfinder(it, extra) }
-                                .also { if (it == null) saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError) }
+                                .also { if (it == null) saveUnprocessed(image, MediaKind.PHOTO, "IMG", location, shutterAt, onSuccess, onError) }
                         } catch (e: OutOfMemoryError) {
                             Log.e(TAG, "No memory for the 12 MP photo", e)
-                            saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError)
+                            saveUnprocessed(image, MediaKind.PHOTO, "IMG", location, shutterAt, onSuccess, onError)
                             null
                         } finally {
                             image.close()
@@ -3173,7 +3175,7 @@ class CameraXProvider(
                         if (lensStops != null) {
                             Log.i(TAG, "Zoom Enhance not used at ${zoom}x: ${ZoomEnhance.digitalZoom(zoom, lensStops.stops)}x past a lens, one ${binned.width}x${binned.height} photo")
                         }
-                        val uri = mediaSaver.saveJpeg(binned, "IMG", location)
+                        val uri = mediaSaver.saveJpeg(binned, MediaKind.PHOTO, "IMG", location)
                         binned.recycle()
                         withContext(Dispatchers.Main) {
                             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
@@ -3218,7 +3220,7 @@ class CameraXProvider(
         com.fearmikey.camera.BackgroundSaveService.acquire(appContext)
         try {
             if (handOff) withContext(Dispatchers.Main) { captureHandedOffListener?.invoke() }
-            val original = mediaSaver.saveJpeg(photo, "IMG", location, takenAt = shutterAt)
+            val original = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, "IMG", location, takenAt = shutterAt)
             onOriginalSaved()
             var source: EnhanceSource? = null
             val enhanced = try {
@@ -3238,7 +3240,7 @@ class CameraXProvider(
                                 "via ${used.inputWidth}x${used.inputHeight}, denoise ${used.denoise}, ${result.elapsedMs} ms"
                         )
                         mediaSaver.saveJpeg(
-                            result.bitmap, "IMG_ENHANCED", location,
+                            result.bitmap, MediaKind.PHOTO, "IMG_ENHANCED", location,
                             userComment = ZoomEnhancer.captureNote(used, zoom, result.elapsedMs) + (source?.note ?: ""),
                             takenAt = shutterAt + 1,
                         ).also { result.bitmap.recycle() }
@@ -3315,7 +3317,7 @@ class CameraXProvider(
                         shot.prefs.zoomEnhanceDetail, shot.prefs.zoomEnhanceDenoise, shot.iso, deviceSpecs,
                     )
                     if (plan == null) {
-                        val uri = mediaSaver.saveJpeg(photo, "IMG", shot.location, takenAt = shot.shutterAt)
+                        val uri = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, "IMG", shot.location, takenAt = shot.shutterAt)
                         saved = true
                         photo.recycle()
                         withContext(Dispatchers.Main) {
@@ -3346,7 +3348,7 @@ class CameraXProvider(
     ) {
         Log.w(TAG, "Zoom burst: photo not decoded; saving the camera's JPEG as it is")
         val uri = mediaSaver.saveCameraJpeg(
-            java.nio.ByteBuffer.wrap(jpeg), "IMG", shot.location, merger.rotationDegrees, takenAt = shot.shutterAt,
+            java.nio.ByteBuffer.wrap(jpeg), MediaKind.PHOTO, "IMG", shot.location, merger.rotationDegrees, takenAt = shot.shutterAt,
         )
         withContext(Dispatchers.Main) {
             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))

@@ -226,11 +226,11 @@ open class MainActivity : ComponentActivity() {
         }
         val processor = ImageProcessor(this)
         val userPreferencesRepository = UserPreferencesRepository(this)
-        val mediaSaver = MediaSaver(this, saveFolder = {
+        val mediaSaver = MediaSaver(this, saveFolders = {
             val state = if (::viewModel.isInitialized) viewModel.uiState.value else null
             // Over the lock screen the camera shows before the settings are read: a shot that early waits for them.
-            if (state?.preferencesLoaded == true) state.userPreferences.saveFolder
-            else runBlocking { userPreferencesRepository.saveFolder() }
+            if (state?.preferencesLoaded == true) state.userPreferences.saveFolders
+            else runBlocking { userPreferencesRepository.saveFolders() }
         })
         val cameraXProvider = CameraXProvider(this, processor, mediaSaver, geotag)
         val camera2Provider = Camera2Provider(this, processor, mediaSaver, geotag)

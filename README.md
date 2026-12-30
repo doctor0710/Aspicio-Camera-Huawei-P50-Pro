@@ -103,7 +103,7 @@ The full spec sheet for each mode is below.
 - Optional geotagging through the framework `LocationManager`.
 - Works as the lock-screen camera.
 - **First-launch setup**: asks for the permissions (only the camera is required; microphone, location and notifications are optional), shows which camera the power button's double press opens, unlocked and from the lock screen, and brings up Android's own "Open with" dialog to make it this one, then tests the phone: Zoom Enhance is only offered where its AI upscaler runs and is fast enough. Can be run again from Settings.
-- **Save folder**: photos and videos go to `DCIM/Camera`, `Pictures/Aspicio` or a folder name of your own in `DCIM` or `Pictures` (Settings > General; not on an SD card).
+- **Save folder**: photos and videos go to `DCIM/Camera`, `Pictures/Aspicio` or a folder name of your own in `DCIM` or `Pictures` (Settings > General; not on an SD card). Portrait, Night, Slow motion, Time lapse, Video, Panorama, Long exposure and Page Scan can each have their own folder.
 - **What's new** notification: the first time the app opens after an update, one quiet notification (no sound, no popup, never a prompt over the camera) lists what changed; tapping it shows the notes in the app, also under Settings > About > What's new. Needs the optional notification permission on Android 13+ (asked in the setup together with the camera, or by Settings > Advanced > What's new notifications); without it nothing is shown. The notes ship inside the app, nothing is downloaded.
 
 <p align="center"><img src="docs/readme/divider.svg" width="100%" alt=""></p>

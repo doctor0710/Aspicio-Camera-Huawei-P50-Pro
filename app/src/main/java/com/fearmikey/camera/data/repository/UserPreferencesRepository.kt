@@ -26,6 +26,8 @@ class UserPreferencesRepository(private val context: Context) {
         val LOCATION_TAGGING = booleanPreferencesKey("location_tagging")
         /** [SaveFolder.relativePath]. */
         val SAVE_FOLDER = stringPreferencesKey("save_folder")
+        /** Likewise for a kind with a folder of its own; absent = same as [SAVE_FOLDER]. */
+        fun saveFolderOf(kind: MediaKind) = stringPreferencesKey("save_folder_${kind.key}")
         /** Legacy boolean, only read to migrate to [VOLUME_KEY_ACTION]. */
         val VOLUME_KEY_SHUTTER = booleanPreferencesKey("volume_key_shutter")
         val TIMER = stringPreferencesKey("timer")
@@ -115,7 +117,7 @@ class UserPreferencesRepository(private val context: Context) {
                 videoResolution = enumOr(preferences[PreferencesKeys.VIDEO_RESOLUTION], VideoResolution.RES_1080P),
                 showLeveler = preferences[PreferencesKeys.SHOW_LEVELER] ?: true,
                 locationTagging = preferences[PreferencesKeys.LOCATION_TAGGING] ?: false,
-                saveFolder = SaveFolder.fromStored(preferences[PreferencesKeys.SAVE_FOLDER]),
+                saveFolders = saveFoldersFrom(preferences),
                 timer = enumOr(preferences[PreferencesKeys.TIMER], TimerMode.OFF),
                 // Never set (or unreadable): Auto Night, the default.
                 lightMode = preferences[PreferencesKeys.LIGHT_MODE].let { stored ->
@@ -290,12 +292,22 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateSaveFolder(folder: SaveFolder) = put(PreferencesKeys.SAVE_FOLDER, folder.relativePath)
 
-    /** The stored folder alone, for a save that starts before the first [userPreferencesFlow] value. */
-    suspend fun saveFolder(): SaveFolder = SaveFolder.fromStored(
+    /** Gives [kind] its own [folder], or none (null): it then follows the main folder again. */
+    suspend fun updateSaveFolder(kind: MediaKind, folder: SaveFolder?) {
+        val key = PreferencesKeys.saveFolderOf(kind)
+        context.dataStore.edit { if (folder != null) it[key] = folder.relativePath else it.remove(key) }
+    }
+
+    /** The stored folders alone, for a save that starts before the first [userPreferencesFlow] value. */
+    suspend fun saveFolders(): SaveFolders = saveFoldersFrom(
         context.dataStore.data
             .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-            .first()[PreferencesKeys.SAVE_FOLDER]
+            .first()
     )
+
+    private fun saveFoldersFrom(preferences: Preferences) = SaveFolders.fromStored(
+        preferences[PreferencesKeys.SAVE_FOLDER],
+    ) { preferences[PreferencesKeys.saveFolderOf(it)] }
 
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
     suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)
