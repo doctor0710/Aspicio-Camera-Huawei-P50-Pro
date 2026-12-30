@@ -56,6 +56,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class AstroCapture(
     private val context: Context,
+    private val mediaSaver: com.fearmikey.camera.data.repository.MediaSaver,
     private val cameraManager: CameraManager,
     private val handler: Handler,
     private val cameraId: String,
@@ -487,41 +488,24 @@ class AstroCapture(
     private fun newValues(name: String, mime: String): ContentValues = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)
         put(MediaStore.MediaColumns.MIME_TYPE, mime)
-        put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
         put(MediaStore.MediaColumns.DATE_TAKEN, System.currentTimeMillis())
-        put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
+
+    /** [saver] thread: a missing SD card was reported, once per session and not for every frame. */
+    private var cardProblemShown = false
+
+    private fun save(values: ContentValues, write: (Uri) -> Unit): Uri? =
+        mediaSaver.saveImage(folder, values, quiet = cardProblemShown, onProblem = { cardProblemShown = true }, write = write)
 
     /** The camera's JPEG as is: full field of view, the HAL's EXIF (ISO, exposure) intact. */
-    private fun writeJpeg(name: String, bytes: ByteArray): Uri? {
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, newValues("$name.jpg", "image/jpeg"))
-            ?: return null
-        return try {
-            resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw IllegalStateException("No stream")
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            uri
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            throw e
-        }
-    }
+    private fun writeJpeg(name: String, bytes: ByteArray): Uri? =
+        save(newValues("$name.jpg", "image/jpeg")) { uri -> mediaSaver.output(uri) { it.write(bytes) } }
 
     private fun writeDng(name: String, image: Image, result: TotalCaptureResult) {
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, newValues("$name.dng", "image/x-adobe-dng"))
-            ?: return
-        try {
-            DngCreator(chars, result).use { dng ->
-                dng.setOrientation(exifOrientation(rotation))
-                location?.let { dng.setLocation(it) }
-                resolver.openOutputStream(uri, "wt")?.use { dng.writeImage(it, image) }
-                    ?: throw IllegalStateException("No stream")
-            }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            throw e
+        DngCreator(chars, result).use { dng ->
+            dng.setOrientation(exifOrientation(rotation))
+            location?.let { dng.setLocation(it) }
+            save(newValues("$name.dng", "image/x-adobe-dng")) { uri -> mediaSaver.output(uri) { dng.writeImage(it, image) } }
         }
     }
 

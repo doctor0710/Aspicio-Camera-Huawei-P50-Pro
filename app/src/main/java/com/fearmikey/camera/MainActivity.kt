@@ -231,6 +231,8 @@ open class MainActivity : ComponentActivity() {
             // Over the lock screen the camera shows before the settings are read: a shot that early waits for them.
             if (state?.preferencesLoaded == true) state.userPreferences.saveFolders
             else runBlocking { userPreferencesRepository.saveFolders() }
+        }, onCardProblem = { problem ->
+            runOnUiThread { if (::viewModel.isInitialized) viewModel.onCardProblem(problem) }
         })
         val cameraXProvider = CameraXProvider(this, processor, mediaSaver, geotag)
         val camera2Provider = Camera2Provider(this, processor, mediaSaver, geotag)

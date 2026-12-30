@@ -73,6 +73,7 @@ import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.NightFocus
 import com.fearmikey.camera.domain.model.FocusMemory
 import com.fearmikey.camera.domain.model.NightViewfinder
+import com.fearmikey.camera.domain.model.VideoSizeLimitException
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.LensStops
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -1878,10 +1879,12 @@ class CameraXProvider(
             return
         }
 
-        val videoValues = mediaSaver.newVideoValues(MediaKind.VIDEO)
+        val video = mediaSaver.newVideo(MediaKind.VIDEO)
+        val videoValues = video.values
         val outputOptions = MediaStoreOutputOptions
-            .Builder(context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .Builder(context.contentResolver, video.collection)
             .setContentValues(videoValues)
+            .setFileSizeLimit(video.sizeLimit)
             .apply { locationProvider()?.let { setLocation(it) } }
             .build()
 
@@ -1923,7 +1926,13 @@ class CameraXProvider(
                         recordEvent.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
                         recordEvent.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
                     ) {
-                        callback?.invoke(recordEvent.outputResults.outputUri.toString())
+                        if (callback != null) {
+                            callback(recordEvent.outputResults.outputUri.toString())
+                        } else if (recordEvent.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED) {
+                            // Nobody stopped it: tell whoever started it that it is over.
+                            activeRecording = null
+                            onError(VideoSizeLimitException())
+                        }
                     } else {
                         activeRecording = null
                         val cause = recordEvent.cause
@@ -2785,10 +2794,17 @@ class CameraXProvider(
             location = locationProvider()
         }
 
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver,
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            mediaSaver.newPhotoValues(MediaKind.PHOTO, prefix)
+        // For the SD card the finished file (same EXIF, same gain map) comes to memory first, so
+        // that it can still go to the phone when the card fails.
+        val finished = if (mediaSaver.savesToCard) java.io.ByteArrayOutputStream() else null
+        val takenAt = System.currentTimeMillis()
+        val outputOptions = (
+            if (finished != null) ImageCapture.OutputFileOptions.Builder(finished)
+            else ImageCapture.OutputFileOptions.Builder(
+                context.contentResolver,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                mediaSaver.newPhotoValues(MediaKind.PHOTO, prefix)
+            )
         ).setMetadata(metadata).build()
 
         silencer.begin(CaptureSilencer.Capture.PHOTO)
@@ -2800,6 +2816,10 @@ class CameraXProvider(
 
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     setShutterDone()
+                    if (finished != null) {
+                        saveFinishedJpeg(finished, prefix, takenAt, onSuccess, onError)
+                        return
+                    }
                     val uri = outputFileResults.savedUri
                     if (uri != null) onSuccess(uri.toString()) else onError(Exception("Image was not saved"))
                 }
@@ -2810,6 +2830,26 @@ class CameraXProvider(
                 }
             }
         )
+    }
+
+    /** The [jpeg] file CameraX made, saved as it is; the process is held until it is on storage. */
+    private fun saveFinishedJpeg(
+        jpeg: java.io.ByteArrayOutputStream, prefix: String, takenAt: Long, onSuccess: (String) -> Unit, onError: (Exception) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        com.fearmikey.camera.BackgroundSaveService.acquire(appContext)
+        scope.launch(Dispatchers.IO) {
+            val uri = try {
+                mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues(prefix, takenAt)) { uri ->
+                    mediaSaver.output(uri) { jpeg.writeTo(it) }
+                }
+            } finally {
+                com.fearmikey.camera.BackgroundSaveService.release(appContext)
+            }
+            withContext(Dispatchers.Main) {
+                if (uri != null) onSuccess(uri.toString()) else onError(Exception("Image was not saved"))
+            }
+        }
     }
 
     /**

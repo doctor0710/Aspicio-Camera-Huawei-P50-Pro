@@ -116,10 +116,11 @@ enum class MediaKind(val key: String) {
     }
 }
 
-/** The [main] save folder and the kinds that have their [own]; all others go to [main]. */
+/** The [main] save folder and the kinds that have their [own]; all others go to [main]. All are on the same [storage]. */
 data class SaveFolders(
     val main: SaveFolder = SaveFolder.DEFAULT,
     val own: Map<MediaKind, SaveFolder> = emptyMap(),
+    val storage: SaveStorage = SaveStorage.PHONE,
 ) {
     fun folderFor(kind: MediaKind): SaveFolder = own[kind] ?: main
 
@@ -132,9 +133,10 @@ data class SaveFolders(
 
     companion object {
         /** [storedFor]: the stored folder of a kind. Missing or unusable ones follow the main folder. */
-        fun fromStored(main: String?, storedFor: (MediaKind) -> String?): SaveFolders = SaveFolders(
+        fun fromStored(main: String?, storage: String? = null, storedFor: (MediaKind) -> String?): SaveFolders = SaveFolders(
             main = SaveFolder.fromStored(main),
             own = MediaKind.withOwnFolder.mapNotNull { kind -> SaveFolder.parse(storedFor(kind))?.let { kind to it } }.toMap(),
+            storage = SaveStorage.fromStored(storage),
         )
     }
 }
