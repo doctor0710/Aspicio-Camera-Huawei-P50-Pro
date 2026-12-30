@@ -311,6 +311,7 @@ class CameraViewModel(
     fun updateOptimizeFps(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateOptimizeFps(enabled) }
     fun updateAudioZoom(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateAudioZoom(enabled) }
     fun updateRecordAudio(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRecordAudio(enabled) }
+    fun updateMicLevel(db: Int) = viewModelScope.launch { userPreferencesRepository.updateMicLevel(db) }
     fun updatePortraitAperture(fNumber: Float) = viewModelScope.launch { userPreferencesRepository.updatePortraitAperture(fNumber) }
     fun updateSlowMotionFps(fps: Int) = viewModelScope.launch { userPreferencesRepository.updateSlowMotionFps(fps) }
 
@@ -445,6 +446,9 @@ class CameraViewModel(
             }
         }
     }
+
+    /** A photo or video went to the phone although the SD card is chosen. */
+    fun onCardProblem(problem: CardProblem) = showMessage(problem.message, 5000)
 
     /** Device rotation from an OrientationEventListener (Surface.ROTATION_*). */
     fun setDeviceRotation(rotation: Int) {
@@ -611,7 +615,7 @@ class CameraViewModel(
      */
     fun restartViewfinder() {
         val state = _uiState.value
-        if (state.isRecording || state.isProcessing || state.isPanoramaCapturing) return
+        if (state.isRecording || state.isProcessing || state.isPanoramaCapturing || state.astroSession != null) return
         val owner = currentLifecycleOwner ?: return
         val surfaceProvider = currentSurfaceProvider ?: return
         android.util.Log.w("CameraViewModel", "Viewfinder stalled: restarting the camera")
@@ -621,6 +625,12 @@ class CameraViewModel(
 
     /** See [CaptureEngine.recordingCrop]. */
     val recordingCrop: StateFlow<Float> = captureEngine.recordingCrop
+
+    /** See [CaptureEngine.wideVideoViewfinder]. */
+    val wideVideoViewfinder: StateFlow<Boolean> = captureEngine.wideVideoViewfinder
+
+    /** See [CaptureEngine.soundWarning]. */
+    val soundWarning: StateFlow<com.fearmikey.camera.domain.model.SoundWarning> = captureEngine.soundWarning
 
     /** For [com.fearmikey.camera.domain.model.FreezeWatch]. */
     fun deliveredFrames(): Long = captureEngine.deliveredFrames()
@@ -1094,8 +1104,8 @@ class CameraViewModel(
 
     /**
      * Scan mode shutter: the photo stays in memory and opens the review. With a document found
-     * it goes straight to the flattened page; without, to the corner editor with a default
-     * outline to drag into place.
+     * for certain it goes straight to the flattened page; otherwise to the corner editor, with
+     * the uncertain outline to check or a default one to drag into place.
      */
     private fun captureScan() {
         // The volume key still reaches here while the review is open: one scan at a time.
@@ -1103,7 +1113,9 @@ class CameraViewModel(
         _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN) }
         captureEngine.playShutterSound()
         captureEngine.captureDocument(
-            onCaptured = { photo, corners ->
+            onCaptured = { photo, document ->
+                val corners = document?.corners
+                val certain = document?.certain == true
                 val filter = _uiState.value.userPreferences.scanFilter
                 _uiState.update {
                     it.copy(
@@ -1114,11 +1126,15 @@ class CameraViewModel(
                             corners = corners ?: DocumentQuad.DEFAULT,
                             detectedCorners = corners,
                             filter = filter,
-                            step = if (corners != null) ScanStep.RESULT else ScanStep.ADJUST,
+                            step = if (certain) ScanStep.RESULT else ScanStep.ADJUST,
                         ),
                     )
                 }
-                if (corners != null) renderScanPreview() else showMessage("No document found. Drag the corners into place", 3500)
+                when {
+                    certain -> renderScanPreview()
+                    corners != null -> showMessage("Not sure about the page. Check the corners", 3500)
+                    else -> showMessage("No document found. Drag the corners into place", 3500)
+                }
             },
             onError = { error ->
                 android.util.Log.e("CameraViewModel", "Scan capture failed", error)

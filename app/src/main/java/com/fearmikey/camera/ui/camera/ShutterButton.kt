@@ -2,6 +2,7 @@ package com.fearmikey.camera.ui.camera
 
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,6 +17,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.BurstMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Timelapse
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,6 +73,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.fearmikey.camera.domain.model.ShutterSlide
+import com.fearmikey.camera.domain.model.SoundWarning
 import kotlinx.coroutines.launch
 
 /** Record red used by the video shutter and the recording indicator. */
@@ -468,6 +473,30 @@ fun RecordingTimerPill(duration: String, isPaused: Boolean, modifier: Modifier =
         }
     }
 }
+
+/** Tells during a recording that the sound is too loud, and which of the two causes it is; [SoundWarning.NONE] hides it. */
+@Composable
+fun SoundWarningPill(warning: SoundWarning, modifier: Modifier = Modifier) {
+    // Keeps its text while it fades out.
+    var last by remember { mutableStateOf(warning) }
+    if (warning != SoundWarning.NONE) last = warning
+    AnimatedVisibility(
+        visible = warning != SoundWarning.NONE,
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(200)),
+        modifier = modifier,
+    ) {
+        Surface(color = Color.Black.copy(alpha = 0.55f), shape = RoundedCornerShape(50)) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(last.message.orEmpty(), color = Color.White, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+private val WarningAmber = Color(0xFFFFC107)
 
 @Preview(widthDp = 640, heightDp = 140, showBackground = true, backgroundColor = 0xFF000000)
 @Composable

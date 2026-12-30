@@ -9,8 +9,8 @@ data class UserPreferences(
     /** "Framing hints": horizon and top-down levels. */
     val showLeveler: Boolean = true,
     val locationTagging: Boolean = false,
-    /** Folder for new photos and videos, not Astro's (see [SaveFolder]); read by MediaSaver as each save starts. */
-    val saveFolder: SaveFolder = SaveFolder.DEFAULT,
+    /** Folders for new photos and videos, not Astro's (see [SaveFolders]); read by MediaSaver as each save starts. */
+    val saveFolders: SaveFolders = SaveFolders(),
     val cameraSounds: Boolean = true,
     val gridMode: GridMode = GridMode.OFF,
     val mirrorSelfies: Boolean = false,
@@ -42,6 +42,10 @@ data class UserPreferences(
     /** Narrow the microphones toward the zoomed-in subject where the recording path allows it. */
     val audioZoom: Boolean = false,
     val recordAudio: Boolean = true,
+    /** The microphone videos record with (see [MicChoice], applied by [MicPolicy]). */
+    val microphone: MicChoice = MicChoice.AUTO,
+    /** Loudness of a video's sound against the microphone's, in dB (see [MicLevel]); CameraX recordings only. */
+    val micLevelDb: Int = MicLevel.DEFAULT_DB,
     val volumeKeyAction: VolumeKeyAction = VolumeKeyAction.SHUTTER,
     val scanQrCodes: Boolean = true,
     val doubleTapSwitch: Boolean = true,

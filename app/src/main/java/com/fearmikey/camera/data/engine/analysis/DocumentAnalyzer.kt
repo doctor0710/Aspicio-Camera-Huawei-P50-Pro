@@ -53,7 +53,7 @@ class DocumentAnalyzer(private val onUpdate: (DocumentFrame) -> Unit) {
             return
         }
         val found = try {
-            DocumentScanner.detect(bitmap)
+            DocumentScanner.detect(bitmap)?.corners
         } finally {
             bitmap.recycle()
         }

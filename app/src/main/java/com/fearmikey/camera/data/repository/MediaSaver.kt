@@ -10,9 +10,14 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.fearmikey.camera.domain.model.CardProblem
+import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.PhotoMetadata
 import com.fearmikey.camera.domain.model.PhotoType
-import com.fearmikey.camera.domain.model.SaveFolder
+import com.fearmikey.camera.domain.model.SaveFolders
+import com.fearmikey.camera.domain.model.SaveStorage
+import com.fearmikey.camera.domain.model.SaveTarget
+import com.fearmikey.camera.domain.model.SdCard
 import com.fearmikey.camera.domain.model.exifOrientation
 import java.io.File
 import java.text.SimpleDateFormat
@@ -21,25 +26,31 @@ import java.util.Locale
 
 /**
  * Single place that writes processed images to MediaStore, in the folder chosen in the settings
- * ([saveFolder], asked as each save starts; DCIM/Camera by default).
+ * for the kind of file ([saveFolders], asked as each save starts; DCIM/Camera by default).
+ * With the SD card chosen, a file that can't be written there is saved to the phone instead, and
+ * [onCardProblem] (any thread) says so.
  * Files are inserted as pending so galleries never see half-written JPEGs, and
  * basic EXIF (date, camera model, optional GPS) is written afterwards.
  */
 class MediaSaver(
     private val context: Context,
-    private val saveFolder: () -> SaveFolder = { SaveFolder.DEFAULT },
+    private val saveFolders: () -> SaveFolders = { SaveFolders() },
+    private val onCardProblem: (CardProblem) -> Unit = {},
 ) {
 
-    /** RELATIVE_PATH for a new photo or video: DCIM/Camera when a file sits where the chosen folder would go. */
-    private fun relativePath(): String {
-        val folder = saveFolder()
+    /** RELATIVE_PATH on the [card] or the phone (null) for a new photo or video of this [kind]; another folder when a file sits where the chosen one would go. */
+    private fun relativePath(kind: MediaKind, card: SdCard?): String {
+        val folders = saveFolders()
         @Suppress("DEPRECATION") // only looked at; saving goes through MediaStore
-        val blocked = File(Environment.getExternalStorageDirectory(), folder.relativePath).isFile
-        if (blocked) Log.w(TAG, "${folder.relativePath} is a file: saving to ${SaveFolder.DEFAULT.relativePath}")
-        return (if (blocked) SaveFolder.DEFAULT else folder).relativePath
+        val root = if (card != null) SdCards.directory(context, card.volume) else Environment.getExternalStorageDirectory()
+        val folder = folders.usableFolder(kind) { File(root, it.relativePath).isFile }
+        val chosen = folders.folderFor(kind)
+        if (folder != chosen) Log.w(TAG, "${chosen.relativePath} is a file: saving to ${folder.relativePath}")
+        return folder.relativePath
     }
 
     /**
+     * [kind]: what the photo is, which decides its folder.
      * [userComment]: optional EXIF user comment (Portrait's capture note).
      * [takenAt]: when the photo was taken (epoch ms), used for the file name, MediaStore's
      * DATE_TAKEN and the EXIF dates. Photos finished in the background should pass their shutter
@@ -52,6 +63,7 @@ class MediaSaver(
      */
     fun saveJpeg(
         bitmap: Bitmap,
+        kind: MediaKind,
         prefix: String,
         location: Location? = null,
         quality: Int = 95,
@@ -64,30 +76,14 @@ class MediaSaver(
         rotationDegrees: Int = 0,
     ): Uri? {
         val now = takenAt
-        val name = "${prefix}_" + FILE_DATE.format(Date(now))
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.jpg")
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
-            put(MediaStore.MediaColumns.DATE_TAKEN, now)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        return try {
-            resolver.openOutputStream(uri, "wt")?.use { out ->
+        return saveImage(kind, newPhotoValues(prefix, now)) { uri ->
+            output(uri) { out ->
                 if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
                     throw IllegalStateException("JPEG compression failed")
                 }
-            } ?: throw IllegalStateException("Unable to open output stream")
+            }
             writeExif(uri, now, location, userComment, rotationDegrees = rotationDegrees, extra = exif)
             if (type != null || depth != null) embedMetadata(uri, type, depth)
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            uri
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to save $name", e)
-            resolver.delete(uri, null, null)
-            null
         }
     }
 
@@ -98,34 +94,93 @@ class MediaSaver(
      */
     fun saveCameraJpeg(
         jpeg: java.nio.ByteBuffer,
+        kind: MediaKind,
         prefix: String,
         location: Location?,
         rotationDegrees: Int,
         mirrored: Boolean = false,
         takenAt: Long = System.currentTimeMillis(),
     ): Uri? {
-        val name = "${prefix}_" + FILE_DATE.format(Date(takenAt))
-        val values = newPhotoValues(prefix).apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.jpg")
-            put(MediaStore.MediaColumns.DATE_TAKEN, takenAt)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        return try {
-            resolver.openOutputStream(uri, "wt")?.use { out ->
+        return saveImage(kind, newPhotoValues(prefix, takenAt)) { uri ->
+            output(uri) { out ->
                 val source = jpeg.duplicate()
                 val channel = java.nio.channels.Channels.newChannel(out)
                 while (source.hasRemaining()) channel.write(source)
-            } ?: throw IllegalStateException("Unable to open output stream")
+            }
             writeExif(uri, takenAt, location, userComment = null, rotationDegrees = rotationDegrees, mirrored = mirrored)
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        }
+    }
+
+    /**
+     * Saves one image in the folder for its [kind]: [write] fills the entry made from [values], which
+     * stays pending until then. When the SD card fails, [write] runs once more for an entry on the phone.
+     */
+    fun saveImage(kind: MediaKind, values: ContentValues, write: (Uri) -> Unit): Uri? =
+        saveImage(values, onCardProblem, { relativePath(kind, it) }, write)
+
+    /** Likewise in a [folder] that isn't one of the settings' (Astro's). [quiet]: a problem with the card was already shown. */
+    fun saveImage(folder: String, values: ContentValues, quiet: Boolean, onProblem: () -> Unit, write: (Uri) -> Unit): Uri? =
+        saveImage(values, { onProblem(); if (!quiet) onCardProblem(it) }, { folder }, write)
+
+    private fun saveImage(
+        values: ContentValues, onProblem: (CardProblem) -> Unit, folder: (SdCard?) -> String, write: (Uri) -> Unit,
+    ): Uri? = SaveTarget.write(target(), { logged(it); onProblem(it) }) { card ->
+        val resolver = context.contentResolver
+        var uri: Uri? = null
+        try {
+            uri = resolver.insert(MediaStore.Images.Media.getContentUri(volumeOf(card)), ContentValues(values).apply {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, folder(card))
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }) ?: throw IllegalStateException("No MediaStore entry")
+            write(uri)
+            if (card != null) flushToCard(uri)
+            val published = resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            // Gone with the card while it was written.
+            if (published == 0 && card != null) throw IllegalStateException("The entry is gone")
             uri
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to save $name", e)
-            resolver.delete(uri, null, null)
+            Log.e(TAG, "Failed to save ${values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME)} to ${volumeOf(card)}", e)
+            uri?.let { runCatching { resolver.delete(it, null, null) } }
             null
         }
+    }
+
+    /** Where a new file goes right now. */
+    private fun target(): SaveTarget {
+        val storage = saveFolders().storage
+        return SaveTarget.choose(storage, if (storage == SaveStorage.SD_CARD) SdCards.current(context) else null)
+    }
+
+    private fun logged(problem: CardProblem) {
+        Log.w(TAG, "SD card: $problem, saved to the phone")
+    }
+
+    /** "external" is the phone's shared storage for new files. */
+    private fun volumeOf(card: SdCard?): String = card?.volume ?: MediaStore.VOLUME_EXTERNAL
+
+    /** Photos should be handed to [saveImage] and not written by CameraX itself, which has no second try. */
+    val savesToCard: Boolean get() = saveFolders().storage == SaveStorage.SD_CARD
+
+    /** Writes the entry's file. On the SD card this throws when the data didn't get there ([flushToCard]). */
+    fun output(uri: Uri, write: (java.io.OutputStream) -> Unit) {
+        val file = context.contentResolver.openFileDescriptor(uri, "wt") ?: throw IllegalStateException("Unable to open file")
+        android.os.ParcelFileDescriptor.AutoCloseOutputStream(file).use { out ->
+            out.buffered().also(write).flush()
+            if (onCard(uri)) out.fd.sync()
+        }
+    }
+
+    /**
+     * Android buffers what is written to shared storage: a write to a full or pulled card succeeds,
+     * and only fsync tells that the data is lost.
+     */
+    private fun flushToCard(uri: Uri) {
+        val file = context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("Unable to open file")
+        file.use { android.system.Os.fsync(it.fileDescriptor) }
+    }
+
+    private fun onCard(uri: Uri): Boolean = MediaStore.getVolumeName(uri).let {
+        it != MediaStore.VOLUME_EXTERNAL && it != MediaStore.VOLUME_EXTERNAL_PRIMARY
     }
 
     /** The extra images of a depth photo: the depth map and (optionally) the unblurred original, both JPEG. */
@@ -161,19 +216,57 @@ class MediaSaver(
         }
     }
 
-    /** Builds MediaStore values for a new photo written by CameraX itself. */
-    fun newPhotoValues(prefix: String = "IMG"): ContentValues = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date()))
-        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
+    /** MediaStore values for a new photo written by CameraX itself, on the phone. */
+    fun newPhotoValues(kind: MediaKind, prefix: String = "IMG"): ContentValues = newPhotoValues(prefix).apply {
+        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(kind, card = null))
     }
 
-    /** Builds MediaStore values for a new video. */
-    fun newVideoValues(prefix: String = "VID"): ContentValues = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date()))
-        put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath())
+    /** MediaStore values of a new photo for [saveImage], which adds the folder. */
+    fun newPhotoValues(prefix: String, takenAt: Long? = null): ContentValues = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date(takenAt ?: System.currentTimeMillis())))
+        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+        if (takenAt != null) put(MediaStore.MediaColumns.DATE_TAKEN, takenAt)
     }
+
+    /** A video about to be recorded: where its entry goes and the largest file its storage takes (0 = no limit). */
+    class NewVideo(val collection: Uri, val values: ContentValues, val sizeLimit: Long)
+
+    /** For a recorder that makes the entry itself. The card is checked now; pulled later, the video is lost. */
+    fun newVideo(kind: MediaKind, prefix: String = "VID"): NewVideo {
+        val target = target()
+        target.problem?.let { logged(it); onCardProblem(it) }
+        return newVideo(kind, prefix, target.card)
+    }
+
+    private fun newVideo(kind: MediaKind, prefix: String, card: SdCard?) = NewVideo(
+        MediaStore.Video.Media.getContentUri(volumeOf(card)),
+        ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${prefix}_" + FILE_DATE.format(Date()))
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(kind, card))
+        },
+        sizeLimit = card?.videoSizeLimit ?: 0,
+    )
+
+    /** An open, pending MediaStore entry for a video. */
+    class OpenVideo(val uri: Uri, val file: android.os.ParcelFileDescriptor, val sizeLimit: Long)
+
+    /** Makes and opens the entry for a video, on the phone when the card doesn't take it. */
+    fun openVideo(kind: MediaKind, prefix: String): OpenVideo? =
+        SaveTarget.write(target(), { logged(it); onCardProblem(it) }) { card ->
+            val resolver = context.contentResolver
+            var uri: Uri? = null
+            try {
+                val video = newVideo(kind, prefix, card)
+                uri = resolver.insert(video.collection, video.values.apply { put(MediaStore.MediaColumns.IS_PENDING, 1) })
+                    ?: throw IllegalStateException("No MediaStore entry")
+                OpenVideo(uri, resolver.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("Unable to open video file"), video.sizeLimit)
+            } catch (e: Exception) {
+                Log.e(TAG, "No video file on ${volumeOf(card)}", e)
+                uri?.let { runCatching { resolver.delete(it, null, null) } }
+                null
+            }
+        }
 
     private fun writeExif(
         uri: Uri, timestamp: Long, location: Location?, userComment: String?,

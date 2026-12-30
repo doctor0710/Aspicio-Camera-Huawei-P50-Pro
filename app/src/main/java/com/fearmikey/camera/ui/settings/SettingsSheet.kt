@@ -57,6 +57,7 @@ fun SettingsSheet(
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
     onRecordAudioToggle: (Boolean) -> Unit,
+    onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
@@ -81,7 +82,7 @@ fun SettingsSheet(
             userPreferences, modeCaps,
             onAspectRatioChange, onTimerChange, onLightModeChange, onMacroFocusChange, onZoomEnhanceToggle,
             onResolutionChange, onSaveModeChange, onVideoResolutionChange, onVideoStabilizationChange,
-            onVideoFrameRateChange, onHdrToggle, onRecordAudioToggle,
+            onVideoFrameRateChange, onHdrToggle, onRecordAudioToggle, onMicLevelChange,
             onGridModeChange, onLevelerToggle, onLocationTaggingToggle,
             onFullSettingsClick, fps60Resolutions,
         )
@@ -105,6 +106,7 @@ fun SettingsSheetContent(
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
     onRecordAudioToggle: (Boolean) -> Unit,
+    onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
@@ -165,6 +167,7 @@ fun SettingsSheetContent(
                     onSaveModeChange = onSaveModeChange,
                     onHdrToggle = onHdrToggle,
                     onRecordAudioToggle = onRecordAudioToggle,
+                    onMicLevelChange = onMicLevelChange,
                     onGridModeChange = onGridModeChange,
                     onLevelerToggle = onLevelerToggle,
                     onLocationTaggingToggle = onLocationTaggingToggle,
@@ -188,6 +191,7 @@ fun SettingsSheetContent(
                 onSaveModeChange = onSaveModeChange,
                 onHdrToggle = onHdrToggle,
                 onRecordAudioToggle = onRecordAudioToggle,
+                onMicLevelChange = onMicLevelChange,
                 onGridModeChange = onGridModeChange,
                 onLevelerToggle = onLevelerToggle,
                 onLocationTaggingToggle = onLocationTaggingToggle,
@@ -433,6 +437,7 @@ fun MoreSettings(
     onSaveModeChange: (ImageSaveMode) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
     onRecordAudioToggle: (Boolean) -> Unit,
+    onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
@@ -446,6 +451,9 @@ fun MoreSettings(
                 onIcon = Icons.Default.Mic,
                 onCheckedChange = onRecordAudioToggle,
             )
+        }
+        if (modeCaps.showsMicLevel) {
+            MicLevelRow(userPreferences.micLevelDb, applies = modeCaps.micLevelApplies, onChange = onMicLevelChange)
         }
         if (modeCaps.showsPhotoOutputSettings) {
             SettingRowWithIcons(
@@ -594,6 +602,40 @@ private fun ToggleIconRow(
     )
 }
 
+/** "Mic level": the value as in the other rows, with a reset next to it and the slider below. */
+@Composable
+private fun MicLevelRow(db: Int, applies: Boolean, onChange: (Int) -> Unit) {
+    // Follows the thumb; stored when it is let go.
+    var shown by remember(db) { mutableIntStateOf(db) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Mic level", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                Text(
+                    MicLevel.label(shown),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (applies) 1f else 0.4f),
+                )
+                val caption = if (applies) MicLevel.hint(shown) else "Can't be changed on this lens, which is a separate camera"
+                caption?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
+                }
+            }
+            if (applies && shown != MicLevel.DEFAULT_DB) {
+                TextButton(onClick = {
+                    shown = MicLevel.DEFAULT_DB
+                    onChange(MicLevel.DEFAULT_DB)
+                }) { Text("Reset") }
+            }
+        }
+        MicLevelSlider(shown, onMove = { shown = it }, onDone = { onChange(shown) }, enabled = applies)
+    }
+}
+
 @Composable
 private fun OptionButton(
     selected: Boolean,
@@ -647,7 +689,7 @@ private fun PhotoSettingsSheetPreview() {
             val prefs = UserPreferences(timer = TimerMode.SEC_3, lightMode = LightMode.AUTO_NIGHT_SIGHT)
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.PHOTO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }
@@ -662,7 +704,7 @@ private fun MoreSettingsPreview() {
             Box(Modifier.padding(16.dp)) {
                 MoreSettings(
                     prefs, ModeCapabilities.forMode(CameraMode.PHOTO, isFrontCamera = false, prefs),
-                    {}, {}, {}, {}, {}, {}, {},
+                    {}, {}, {}, {}, {}, {}, {}, {},
                 )
             }
         }
@@ -677,7 +719,7 @@ private fun SlowMotionSettingsSheetPreview() {
             val prefs = UserPreferences()
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.SLOW_MO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }
@@ -691,7 +733,7 @@ private fun VideoSettingsSheetPreview() {
             val prefs = UserPreferences()
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.VIDEO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }

@@ -316,6 +316,9 @@ class HybridCaptureEngine(
 
     override fun deliveredFrames(): Long = cameraXProvider.deliveredFrames()
     override val recordingCrop get() = cameraXProvider.recordingCrop
+    override val wideVideoViewfinder get() = cameraXProvider.wideVideoViewfinder
+
+    override val soundWarning get() = cameraXProvider.soundWarning
 
     override fun pauseVideo() {
         if (slowMoActive) camera2Provider.pauseVideo() else cameraXProvider.pauseVideo()
@@ -482,7 +485,7 @@ class HybridCaptureEngine(
     override fun setOnDocumentListener(listener: (com.fearmikey.camera.data.engine.analysis.DocumentFrame) -> Unit) =
         cameraXProvider.setOnDocumentListener(listener)
 
-    override fun captureDocument(onCaptured: (android.graphics.Bitmap, FloatArray?) -> Unit, onError: (Exception) -> Unit) =
+    override fun captureDocument(onCaptured: (android.graphics.Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) =
         cameraXProvider.captureDocument(onCaptured, onError)
 
     override fun saveDocument(page: android.graphics.Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =

@@ -1,7 +1,9 @@
 package com.fearmikey.camera.domain.model
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,6 +47,16 @@ class ScanTest {
     }
 
     @Test
+    fun detectionResultIsUnpacked() {
+        val sure = DetectedDocument.fromNative(DocumentQuad.DEFAULT + 1f)!!
+        assertArrayEquals(DocumentQuad.DEFAULT, sure.corners, 0f)
+        assertTrue(sure.certain)
+        assertFalse(DetectedDocument.fromNative(DocumentQuad.DEFAULT + 0f)!!.certain)
+        assertNull(DetectedDocument.fromNative(null))
+        assertNull(DetectedDocument.fromNative(DocumentQuad.DEFAULT))
+    }
+
+    @Test
     fun filtersMatchNativeModes() {
         assertEquals(0, ScanFilter.ORIGINAL.nativeMode)
         assertEquals(1, ScanFilter.AUTO.nativeMode)
@@ -55,7 +67,7 @@ class ScanTest {
     @Test
     fun scanIsItsOwnPhotoMode() {
         assertTrue(CameraMode.SCAN in CameraModes.photo)
-        assertEquals("Scan", CameraModes.label(CameraMode.SCAN))
+        assertEquals("Page Scan", CameraModes.label(CameraMode.SCAN))
         val caps = ModeCapabilities.forMode(CameraMode.SCAN, isFrontCamera = false, prefs = UserPreferences())
         // A CameraX still kept in memory for the review: no Camera2 hand-off, no full-screen overlay.
         assertEquals(CapturePipeline.SCAN, caps.pipeline)

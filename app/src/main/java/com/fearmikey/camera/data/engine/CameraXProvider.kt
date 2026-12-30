@@ -44,6 +44,7 @@ import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.engine.processing.readAssetDirect
 import com.fearmikey.camera.data.repository.MediaSaver
+import com.fearmikey.camera.domain.model.DetectedDocument
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraFacings
 import com.fearmikey.camera.domain.model.BurstCapture
@@ -54,6 +55,7 @@ import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
+import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.PanoramaProgress
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PortraitAperture
@@ -71,6 +73,7 @@ import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.NightFocus
 import com.fearmikey.camera.domain.model.FocusMemory
 import com.fearmikey.camera.domain.model.NightViewfinder
+import com.fearmikey.camera.domain.model.VideoSizeLimitException
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.LensStops
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -81,6 +84,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -104,14 +108,23 @@ class CameraXProvider(
     private val context: Context,
     private val processor: ImageProcessor,
     private val mediaSaver: MediaSaver,
+    private val externalMics: ExternalMics,
     private val locationProvider: () -> Location?,
 ) : CaptureEngine {
+
+    init {
+        externalMics.onChange = ::microphoneMayHaveChanged
+    }
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     /** Main thread writes; the camera and zoom threads only check for null. */
     @Volatile private var activeRecording: Recording? = null
+    /** No notification sounds or vibration during captures. */
+    private val silencer = CaptureSilencer<android.hardware.camera2.CameraDevice>(
+        Dispatchers.IO.limitedParallelism(1).asExecutor()
+    ) { camera, mute -> if (mute) CaptureSilencer.mute(camera) else CaptureSilencer.unmute(camera) }
     private var imageAnalysis: ImageAnalysis? = null
     private var gestureAnalyzer: GestureAnalyzer? = null
     /** The bound scanner (it owns a thread: close it when replaced). Main thread. */
@@ -360,6 +373,8 @@ class CameraXProvider(
         val hevc: Boolean = false,
         /** A frame rate the recorder has to be told, 60 (build time); null = 30 or Auto. */
         val recorderFps: Int? = null,
+        /** The recorder takes its sound from an external mic ([externalMicWanted]); an audio source is build time. */
+        val externalMic: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
         /** Stabilization is the app stabilizer and these settings allow it ([appStabilizerWanted]). */
@@ -391,7 +406,7 @@ class CameraXProvider(
                 owner = owner,
                 surfaceProvider = surfaceProvider,
                 selector = selector,
-                aspectRatio = currentPrefs.aspectRatio,
+                aspectRatio = viewfinderShape(selector),
                 macro = currentPrefs.macroFocus == com.fearmikey.camera.domain.model.MacroMode.ON &&
                     selector != CameraSelector.DEFAULT_FRONT_CAMERA,
                 facePriority = currentMode == CameraMode.PORTRAIT && supportsFacePriority(),
@@ -408,6 +423,7 @@ class CameraXProvider(
             hevc = video && videoCodecFor(currentPrefs).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC,
             // Slow motion and Time lapse record through Camera2 and keep the session they had.
             recorderFps = if (currentMode == CameraMode.VIDEO) VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps) else null,
+            externalMic = video && externalMicWanted(),
             mirrorVideo = video && currentPrefs.mirrorSelfies,
             appStabilizer = video && appStabilizerWanted(currentPrefs, selector),
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
@@ -420,6 +436,55 @@ class CameraXProvider(
                 selector != CameraSelector.DEFAULT_FRONT_CAMERA,
             ultraHdr = PhotoColor.wantsUltraHdr(currentPrefs, currentMode),
         )
+    }
+
+    private val _wideVideoViewfinder = kotlinx.coroutines.flow.MutableStateFlow(false)
+    override val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean> = _wideVideoViewfinder
+
+    private fun showShape(spec: BindingSpec) {
+        _wideVideoViewfinder.value = spec.preview.aspectRatio != currentPrefs.aspectRatio
+    }
+
+    /** The chosen shape, except in Video at 60 fps where the camera needs 16:9 ([VideoStreamPolicy.videoViewfinderShape]). */
+    private fun viewfinderShape(selector: CameraSelector): DomainAspectRatio {
+        val chosen = currentPrefs.aspectRatio
+        val fps = currentPrefs.videoFrameRate.fps
+        if (currentMode != CameraMode.VIDEO || VideoStreamPolicy.recorderFpsWanted(fps) == null) return chosen
+        return try {
+            val info = cameraProvider?.getCameraInfo(selector) ?: return chosen
+            val map = streamMap(info) ?: return chosen
+            val viewfinder = android.graphics.SurfaceTexture::class.java
+            val sizes = map.getOutputSizes(viewfinder).orEmpty().map {
+                com.fearmikey.camera.domain.model.LensVideoStream(it.width, it.height, map.getOutputMinFrameDuration(viewfinder, it))
+            }
+            val recorderNs = minFrameNs(
+                map, android.media.MediaRecorder::class.java,
+                recorderSize(info, currentPrefs.videoResolution, androidx.camera.core.DynamicRange.SDR),
+            )
+            VideoStreamPolicy.videoViewfinderShape(chosen, fps, sizes, recorderNs).also {
+                if (it != chosen) Log.i(TAG, "Viewfinder: $it instead of $chosen, which this camera can't run at $fps fps")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Viewfinder shape for $fps fps unknown: ${e.message}")
+            chosen
+        }
+    }
+
+    /** Sound is on, and [ExternalMics] would record it with an external mic. */
+    private fun externalMicWanted(): Boolean =
+        currentPrefs.recordAudio && externalMics.use(currentPrefs) != com.fearmikey.camera.domain.model.MicUse.PHONE
+
+    /**
+     * The setting or a connected mic changed: binds again when the recorder needs another audio source.
+     * Not during a recording (Android then moves to another mic by itself) and not before the session is
+     * open: [onSessionReady] comes back here.
+     */
+    private fun microphoneMayHaveChanged() {
+        val bound = boundSpec ?: return
+        if (activeRecording != null || camera == null || !bound.video || !sessionGate.ready) return
+        if (bound.externalMic == externalMicWanted()) return
+        Log.i(TAG, "Microphone: ${externalMics.use(currentPrefs)}")
+        rebind()
     }
 
     /** What Video mode records SDR with; HDR is always H.265. */
@@ -454,6 +519,7 @@ class CameraXProvider(
     ) {
         val bindStartMs = android.os.SystemClock.elapsedRealtime()
         val spec = specFor(lifecycleOwner, surfaceProvider, cameraSelector)
+        showShape(spec)
         val current = boundPreview
         if (camera != null && spec == boundSpec && current != null && provider.isBound(current)) {
             // Asked for twice before the first bind ran (while the app starts): nothing to change.
@@ -471,7 +537,7 @@ class CameraXProvider(
             !stillOpening && camera != null && boundSpec?.preview == spec.preview && provider.isBound(it)
         }
 
-        val aspectStrategy = when (currentPrefs.aspectRatio) {
+        val aspectStrategy = when (spec.preview.aspectRatio) {
             DomainAspectRatio.RATIO_4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
             DomainAspectRatio.RATIO_16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
             DomainAspectRatio.RATIO_FULL -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
@@ -523,6 +589,7 @@ class CameraXProvider(
         val preview = keptPreview ?: run {
             val previewBuilder = Preview.Builder().setResolutionSelector(previewResolutionSelector)
             applyFocusOptions(previewBuilder)
+            watchDevice(previewBuilder)
             attachSceneMonitor(previewBuilder, spec.preview.lowLightMonitor)
             sensorFaces.configure(previewBuilder, lastCameraSelector)
             if (spec.video) startVideoOptions(previewBuilder, provider, cameraSelector, spec.appStabilizer)
@@ -684,7 +751,10 @@ class CameraXProvider(
                 .setQualitySelector(qualitySelector)
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
+                .apply { if (spec.externalMic) useExternalMic() }
                 .apply { if (hevc) setVideoMimeType(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC) }
+                // Also at 0 dB, where it only listens for sound the microphone can't take.
+                .setMicLevelProcessor(MicLevelProcessor({ micClip }, ::showSoundWarning))
                 .build()
             return VideoCapture.Builder(recorder)
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
@@ -1149,8 +1219,22 @@ class CameraXProvider(
         })
     }
 
+    /** The open camera, for [silencer]. The listener stays the same: CameraX may keep the camera open across binds. */
+    private val deviceListener = object : android.hardware.camera2.CameraDevice.StateCallback() {
+        override fun onOpened(camera: android.hardware.camera2.CameraDevice) = silencer.opened(camera)
+        override fun onClosed(camera: android.hardware.camera2.CameraDevice) = silencer.closed(camera)
+        override fun onDisconnected(camera: android.hardware.camera2.CameraDevice) = silencer.closed(camera)
+        override fun onError(camera: android.hardware.camera2.CameraDevice, error: Int) = silencer.closed(camera)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun watchDevice(builder: Preview.Builder) {
+        Camera2Interop.Extender(builder).setDeviceStateCallback(deviceListener)
+    }
+
     private fun onSessionReady() {
         appStabilizerMayHaveChanged()
+        microphoneMayHaveChanged()
         warmUpAppStabilizer()
     }
 
@@ -1249,6 +1333,17 @@ class CameraXProvider(
 
     private val _recordingCrop = kotlinx.coroutines.flow.MutableStateFlow(1f)
     override val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> = _recordingCrop
+
+    private val _soundWarning = kotlinx.coroutines.flow.MutableStateFlow(com.fearmikey.camera.domain.model.SoundWarning.NONE)
+    override val soundWarning: kotlinx.coroutines.flow.StateFlow<com.fearmikey.camera.domain.model.SoundWarning> = _soundWarning
+
+    /** Any thread. Not written as .value in the callbacks: Compose's lint check for that crashes on Kotlin 2.1+ classes. */
+    private fun showSoundWarning(warning: com.fearmikey.camera.domain.model.SoundWarning) {
+        _soundWarning.value = warning
+    }
+
+    /** The last started recording's Mic level, read by [MicLevelProcessor] on the audio thread. */
+    @Volatile private var micClip = MicLevelProcessor.Clip(com.fearmikey.camera.domain.model.MicLevel.DEFAULT_DB)
 
     /** Zoom relative to the main camera, also on a rear lens CameraX opens on its own. */
     private fun totalZoom(): Float = zoomRatio * (LensSelectors.labelScaleOf(lastCameraSelector) ?: 1f)
@@ -1517,6 +1612,7 @@ class CameraXProvider(
 
     /** The photo's frame is in (or failed): the viewfinder gets its fast exposure back. Main thread. */
     private fun setShutterDone() {
+        silencer.end(CaptureSilencer.Capture.PHOTO)
         if (!shootingWithSetShutter) return
         shootingWithSetShutter = false
         applyProConfigLive()
@@ -1638,6 +1734,7 @@ class CameraXProvider(
         if (needsRebind) rebind() else if (liveChanged) applyProConfigLive()
         if (!needsRebind && !liveChanged && underwaterChanged) applyProConfigLive()
         if (!needsRebind && appStabilizerChanged) appStabilizerMayHaveChanged()
+        if (!needsRebind) microphoneMayHaveChanged()
         warmUpAppStabilizer()
     }
 
@@ -1649,7 +1746,9 @@ class CameraXProvider(
         val surface = lastSurfaceProvider
         val selector = lastCameraSelector
         if (owner != null && surface != null && selector != null) {
-            if (camera != null && specFor(owner, surface, selector) == boundSpec) {
+            val spec = specFor(owner, surface, selector)
+            if (camera != null && spec == boundSpec) {
+                showShape(spec)
                 // Nothing the session depends on changed (e.g. Video <-> Slow motion):
                 // keep streaming and only refresh the live request options.
                 applyProConfigLive()
@@ -1773,6 +1872,7 @@ class CameraXProvider(
             onError(Exception("Unable to start panorama", e))
             return
         }
+        silencer.begin(CaptureSilencer.Capture.PANORAMA)
         applyProConfigLive() // AE/AWB lock
         onSuccess()
     }
@@ -1787,13 +1887,14 @@ class CameraXProvider(
         analysisExecutor.execute {
             val session = panoramaSession ?: return@execute
             panoramaSession = null
+            silencer.end(CaptureSilencer.Capture.PANORAMA)
             mainExecutor.execute { applyProConfigLive() } // release AE/AWB lock
             scope.launch(Dispatchers.Default) {
                 try {
                     val bitmap = session.stitch() ?: throw PanoramaTooShortException()
                     session.close()
                     val uri = try {
-                        mediaSaver.saveJpeg(bitmap, "PANO", location)
+                        mediaSaver.saveJpeg(bitmap, MediaKind.PANORAMA, "PANO", location)
                     } finally {
                         bitmap.recycle()
                     }
@@ -1814,8 +1915,10 @@ class CameraXProvider(
     private fun cancelPanorama() {
         if (!isPanoramaActive) return
         analysisExecutor.execute {
-            panoramaSession?.close()
+            val session = panoramaSession ?: return@execute
+            session.close()
             panoramaSession = null
+            silencer.end(CaptureSilencer.Capture.PANORAMA)
         }
     }
 
@@ -1857,16 +1960,23 @@ class CameraXProvider(
             return
         }
 
-        val videoValues = mediaSaver.newVideoValues()
+        val video = mediaSaver.newVideo(MediaKind.VIDEO)
+        val videoValues = video.values
         val outputOptions = MediaStoreOutputOptions
-            .Builder(context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            .Builder(context.contentResolver, video.collection)
             .setContentValues(videoValues)
+            .setFileSizeLimit(video.sizeLimit)
             .apply { locationProvider()?.let { setLocation(it) } }
             .build()
 
         val pending = videoCapture.output.prepareRecording(context, outputOptions)
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
-        if (withAudio) pending.withAudioEnabled()
+        if (withAudio) {
+            pending.withAudioEnabled()
+            if (boundSpec?.externalMic == true) externalMics.begin(externalMics.use(currentPrefs))
+        }
+        micClip = MicLevelProcessor.Clip(currentPrefs.micLevelDb)
+        showSoundWarning(com.fearmikey.camera.domain.model.SoundWarning.NONE)
         Log.i(TAG, "Recording: " + videoFormatNote())
         val stabilizer = appStabilizer
         AppStabilizerCheck.recording(true)
@@ -1879,14 +1989,18 @@ class CameraXProvider(
 
         val startedAt = SystemClock.elapsedRealtime()
         val framesBefore = deliveredFrames
+        silencer.begin(CaptureSilencer.Capture.RECORDING)
         val recording = pending.start(mainExecutor) { recordEvent ->
             when (recordEvent) {
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
+                    silencer.end(CaptureSilencer.Capture.RECORDING)
+                    externalMics.end()
                     stabilizer?.endClip()
                     data?.stop()
                     if (clipData === data) clipData = null
                     AppStabilizerCheck.recording(false)
+                    showSoundWarning(com.fearmikey.camera.domain.model.SoundWarning.NONE)
                     // The zoom may have changed during the clip, which kept its stabilization.
                     checkStabilizationSoon()
                     val callback = videoCompletedCallback
@@ -1897,7 +2011,13 @@ class CameraXProvider(
                         recordEvent.error == VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED ||
                         recordEvent.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
                     ) {
-                        callback?.invoke(recordEvent.outputResults.outputUri.toString())
+                        if (callback != null) {
+                            callback(recordEvent.outputResults.outputUri.toString())
+                        } else if (recordEvent.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED) {
+                            // Nobody stopped it: tell whoever started it that it is over.
+                            activeRecording = null
+                            onError(VideoSizeLimitException())
+                        }
                     } else {
                         activeRecording = null
                         val cause = recordEvent.cause
@@ -2291,16 +2411,16 @@ class CameraXProvider(
         documentListener = listener
     }
 
-    override fun captureDocument(onCaptured: (Bitmap, FloatArray?) -> Unit, onError: (Exception) -> Unit) {
+    override fun captureDocument(onCaptured: (Bitmap, DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
         if (currentMode != CameraMode.SCAN) {
             onError(IllegalStateException("Not in Scan mode"))
             return
         }
         captureUprightBitmap(onBitmap = { bitmap ->
             // The still is sharper and larger than the live frames: find the outline again on it.
-            val corners = DocumentScanner.detect(bitmap)
-            Log.i(TAG, "Scan: ${bitmap.width}x${bitmap.height}, document ${if (corners != null) "found" else "not found"}")
-            withContext(Dispatchers.Main) { onCaptured(bitmap, corners) }
+            val document = DocumentScanner.detect(bitmap)
+            Log.i(TAG, "Scan: ${bitmap.width}x${bitmap.height}, document ${document?.let { if (it.certain) "found" else "uncertain" } ?: "not found"}")
+            withContext(Dispatchers.Main) { onCaptured(bitmap, document) }
         }, onError = onError, maxPixels = SCAN_MAX_PIXELS)
     }
 
@@ -2308,7 +2428,7 @@ class CameraXProvider(
         val location = locationProvider()
         scope.launch(Dispatchers.IO) {
             val uri = try {
-                mediaSaver.saveJpeg(page, "SCAN", location)
+                mediaSaver.saveJpeg(page, MediaKind.SCAN, "SCAN", location)
             } catch (e: Exception) {
                 Log.e(TAG, "Saving the scan failed", e)
                 null
@@ -2826,12 +2946,20 @@ class CameraXProvider(
             location = locationProvider()
         }
 
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(
-            context.contentResolver,
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            mediaSaver.newPhotoValues(prefix)
+        // For the SD card the finished file (same EXIF, same gain map) comes to memory first, so
+        // that it can still go to the phone when the card fails.
+        val finished = if (mediaSaver.savesToCard) java.io.ByteArrayOutputStream() else null
+        val takenAt = System.currentTimeMillis()
+        val outputOptions = (
+            if (finished != null) ImageCapture.OutputFileOptions.Builder(finished)
+            else ImageCapture.OutputFileOptions.Builder(
+                context.contentResolver,
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                mediaSaver.newPhotoValues(MediaKind.PHOTO, prefix)
+            )
         ).setMetadata(metadata).build()
 
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(
             outputOptions,
             mainExecutor,
@@ -2840,6 +2968,10 @@ class CameraXProvider(
 
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     setShutterDone()
+                    if (finished != null) {
+                        saveFinishedJpeg(finished, prefix, takenAt, onSuccess, onError)
+                        return
+                    }
                     val uri = outputFileResults.savedUri
                     if (uri != null) onSuccess(uri.toString()) else onError(Exception("Image was not saved"))
                 }
@@ -2850,6 +2982,26 @@ class CameraXProvider(
                 }
             }
         )
+    }
+
+    /** The [jpeg] file CameraX made, saved as it is; the process is held until it is on storage. */
+    private fun saveFinishedJpeg(
+        jpeg: java.io.ByteArrayOutputStream, prefix: String, takenAt: Long, onSuccess: (String) -> Unit, onError: (Exception) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        com.fearmikey.camera.BackgroundSaveService.acquire(appContext)
+        scope.launch(Dispatchers.IO) {
+            val uri = try {
+                mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues(prefix, takenAt)) { uri ->
+                    mediaSaver.output(uri) { jpeg.writeTo(it) }
+                }
+            } finally {
+                com.fearmikey.camera.BackgroundSaveService.release(appContext)
+            }
+            withContext(Dispatchers.Main) {
+                if (uri != null) onSuccess(uri.toString()) else onError(Exception("Image was not saved"))
+            }
+        }
     }
 
     /**
@@ -2867,6 +3019,7 @@ class CameraXProvider(
             return
         }
         val location = locationProvider()
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureStarted() = onTaken()
 
@@ -2875,7 +3028,7 @@ class CameraXProvider(
                 scope.launch(Dispatchers.Default) {
                     try {
                         val photo = try { decodeExtendedZoomCrop(image, extra) } finally { image.close() }
-                        val uri = mediaSaver.saveJpeg(photo, prefix, location)
+                        val uri = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, prefix, location)
                         photo.recycle()
                         withContext(Dispatchers.Main) {
                             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
@@ -2948,6 +3101,7 @@ class CameraXProvider(
             return
         }
         val mirror = currentPrefs.mirrorSelfies && isFrontCamera
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
@@ -3032,7 +3186,7 @@ class CameraXProvider(
                     // (thumbnail) item of the pair.
                     if (keepOriginal) {
                         mediaSaver.saveJpeg(
-                            bitmap, "PORTRAIT_ORIGINAL", location,
+                            bitmap, MediaKind.PORTRAIT, "PORTRAIT_ORIGINAL", location,
                             userComment = PortraitSegmenter.captureNote(faces, strength, focus = tapped),
                             takenAt = shutterAt,
                         )
@@ -3070,7 +3224,7 @@ class CameraXProvider(
                             "${bitmap.width}x${bitmap.height}, $elapsed ms"
                     )
                     val saved = mediaSaver.saveJpeg(
-                        portrait, "PORTRAIT", location,
+                        portrait, MediaKind.PORTRAIT, "PORTRAIT", location,
                         userComment = PortraitSegmenter.captureNote(
                             faces, strength, elapsed, result, liveBlurTiming, focus = tapped
                         ),
@@ -3091,7 +3245,7 @@ class CameraXProvider(
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
         }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
-            saveUnprocessed(image, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
+            saveUnprocessed(image, MediaKind.PORTRAIT, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
         })
     }
 
@@ -3101,6 +3255,7 @@ class CameraXProvider(
      */
     private suspend fun saveUnprocessed(
         image: ImageProxy,
+        kind: MediaKind,
         prefix: String,
         location: Location?,
         takenAt: Long,
@@ -3111,7 +3266,7 @@ class CameraXProvider(
         val uri = if (!PhotoColor.isJpegFormat(image.format)) null else {
             Log.w(TAG, "Saving the camera's JPEG as it is (${image.width}x${image.height})")
             val jpeg = image.planes[0].buffer.duplicate().apply { rewind() }
-            mediaSaver.saveCameraJpeg(jpeg, prefix, location, image.imageInfo.rotationDegrees, mirrored, takenAt)
+            mediaSaver.saveCameraJpeg(jpeg, kind, prefix, location, image.imageInfo.rotationDegrees, mirrored, takenAt)
         }
         withContext(Dispatchers.Main) {
             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
@@ -3181,6 +3336,7 @@ class CameraXProvider(
         val iso = previewIso
         val shutterAt = System.currentTimeMillis()
 
+        silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
@@ -3190,10 +3346,10 @@ class CameraXProvider(
                         // photo is finished long after the next shots.
                         val binned = try {
                             processor.processPixelBinning(image, prefs.limits.maxDecodePixels)?.let { cropToViewfinder(it, extra) }
-                                .also { if (it == null) saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError) }
+                                .also { if (it == null) saveUnprocessed(image, MediaKind.PHOTO, "IMG", location, shutterAt, onSuccess, onError) }
                         } catch (e: OutOfMemoryError) {
                             Log.e(TAG, "No memory for the 12 MP photo", e)
-                            saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError)
+                            saveUnprocessed(image, MediaKind.PHOTO, "IMG", location, shutterAt, onSuccess, onError)
                             null
                         } finally {
                             image.close()
@@ -3211,7 +3367,7 @@ class CameraXProvider(
                         if (lensStops != null) {
                             Log.i(TAG, "Zoom Enhance not used at ${zoom}x: ${ZoomEnhance.digitalZoom(zoom, lensStops.stops)}x past a lens, one ${binned.width}x${binned.height} photo")
                         }
-                        val uri = mediaSaver.saveJpeg(binned, "IMG", location)
+                        val uri = mediaSaver.saveJpeg(binned, MediaKind.PHOTO, "IMG", location)
                         binned.recycle()
                         withContext(Dispatchers.Main) {
                             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
@@ -3256,7 +3412,7 @@ class CameraXProvider(
         com.fearmikey.camera.BackgroundSaveService.acquire(appContext)
         try {
             if (handOff) withContext(Dispatchers.Main) { captureHandedOffListener?.invoke() }
-            val original = mediaSaver.saveJpeg(photo, "IMG", location, takenAt = shutterAt)
+            val original = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, "IMG", location, takenAt = shutterAt)
             onOriginalSaved()
             var source: EnhanceSource? = null
             val enhanced = try {
@@ -3276,7 +3432,7 @@ class CameraXProvider(
                                 "via ${used.inputWidth}x${used.inputHeight}, denoise ${used.denoise}, ${result.elapsedMs} ms"
                         )
                         mediaSaver.saveJpeg(
-                            result.bitmap, "IMG_ENHANCED", location,
+                            result.bitmap, MediaKind.PHOTO, "IMG_ENHANCED", location,
                             userComment = ZoomEnhancer.captureNote(used, zoom, result.elapsedMs) + (source?.note ?: ""),
                             takenAt = shutterAt + 1,
                         ).also { result.bitmap.recycle() }
@@ -3353,7 +3509,7 @@ class CameraXProvider(
                         shot.prefs.zoomEnhanceDetail, shot.prefs.zoomEnhanceDenoise, shot.iso, deviceSpecs,
                     )
                     if (plan == null) {
-                        val uri = mediaSaver.saveJpeg(photo, "IMG", shot.location, takenAt = shot.shutterAt)
+                        val uri = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, "IMG", shot.location, takenAt = shot.shutterAt)
                         saved = true
                         photo.recycle()
                         withContext(Dispatchers.Main) {
@@ -3384,7 +3540,7 @@ class CameraXProvider(
     ) {
         Log.w(TAG, "Zoom burst: photo not decoded; saving the camera's JPEG as it is")
         val uri = mediaSaver.saveCameraJpeg(
-            java.nio.ByteBuffer.wrap(jpeg), "IMG", shot.location, merger.rotationDegrees, takenAt = shot.shutterAt,
+            java.nio.ByteBuffer.wrap(jpeg), MediaKind.PHOTO, "IMG", shot.location, merger.rotationDegrees, takenAt = shot.shutterAt,
         )
         withContext(Dispatchers.Main) {
             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))

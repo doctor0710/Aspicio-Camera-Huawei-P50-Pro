@@ -31,11 +31,12 @@ object ViewfinderWatchdog {
     fun cameraXExpected(resumed: Boolean, camera2HoldsCamera: Boolean): Boolean = resumed && !camera2HoldsCamera
 
     /**
-     * Whether Camera2 has the camera: a capture on a Camera2 pipeline is running, or a Camera2
-     * video mode (slow motion, time lapse) is recording.
+     * Whether Camera2 has the camera: a capture on a Camera2 pipeline is running, a Camera2
+     * video mode (slow motion, time lapse) is recording, or an Astro session is running.
      */
-    fun camera2HoldsCamera(processing: Boolean, pipelineUsesCamera2: Boolean, recording: Boolean, camera2VideoMode: Boolean): Boolean =
-        (processing && pipelineUsesCamera2) || (recording && camera2VideoMode)
+    fun camera2HoldsCamera(
+        processing: Boolean, pipelineUsesCamera2: Boolean, recording: Boolean, camera2VideoMode: Boolean, astroSession: Boolean,
+    ): Boolean = (processing && pipelineUsesCamera2) || (recording && camera2VideoMode) || astroSession
 
     /** Restart now? [stalledMs]: how long CameraX has been expected without streaming. */
     fun shouldRestart(streaming: Boolean, expected: Boolean, stalledMs: Long, restartsSoFar: Int): Boolean =
