@@ -13,10 +13,11 @@ namespace scan {
 // Looks of a finished page; values match ScanFilter.nativeMode in Kotlin.
 enum Mode { ORIGINAL = 0, ENHANCED = 1, GRAYSCALE = 2, BLACK_WHITE = 3 };
 
-// Finds the largest document-like quadrilateral (a page, a receipt, a card) in an RGBA
-// (CV_8UC4) frame covering at least [minArea] of it. Corners come back normalized to the
-// frame (0..1) in the order top-left, top-right, bottom-right, bottom-left.
-bool detectDocument(const cv::Mat& rgba, std::array<cv::Point2f, 4>& out, double minArea = 0.12);
+// Finds a page (a sheet, a receipt, a card) in an RGBA (CV_8UC4) frame. Corners come back
+// normalized to the frame (0..1) in the order top-left, top-right, bottom-right, bottom-left.
+// [certain] tells whether all four sides are real edges in the picture; an outline without
+// that needs the user's eye, and must cover at least [minArea] of the frame (a certain one 4%).
+bool detectDocument(const cv::Mat& rgba, std::array<cv::Point2f, 4>& out, bool* certain = nullptr, double minArea = 0.12);
 
 // Flattens the quad [cornersPx] (TL TR BR BL, pixels of [src]) of an RGBA image into [dst],
 // which must already have the page size and type CV_8UC4.

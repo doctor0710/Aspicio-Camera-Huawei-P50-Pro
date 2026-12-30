@@ -213,7 +213,8 @@ object NativeVisionBridge {
     ): FloatArray?
 
     // Scan mode (ScanEngine.cpp). Use DocumentScanner rather than calling these directly.
-    // Document outline in [bitmap] (ARGB_8888): TL TR BR BL as x,y normalized 0..1, or null.
+    // Document outline in [bitmap] (ARGB_8888): TL TR BR BL as x,y normalized 0..1, then
+    // 1 (certain) or 0 (needs checking); null if none. Read it with DetectedDocument.fromNative.
     external fun nativeDetectDocument(bitmap: Bitmap): FloatArray?
 
     // Flattens the outline [cornersPx] (TL TR BR BL, pixels of [src]) into [out], whose size is

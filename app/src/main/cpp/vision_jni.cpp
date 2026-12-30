@@ -1020,7 +1020,10 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDecode
 // Document scanning (Scan mode, ScanEngine.cpp)
 // ===========================================================================
 
-/** Document outline in [bitmap]: 8 floats (TL TR BR BL, x/y normalized 0..1), or null if none. */
+/**
+ * Document outline in [bitmap]: 8 floats (TL TR BR BL, x/y normalized 0..1) and a 9th that is 1
+ * when all four sides are clear edges, 0 when the outline needs checking. Null if none.
+ */
 JNIEXPORT jfloatArray JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetectDocument(
         JNIEnv* env, jobject, jobject bitmap) {
@@ -1028,14 +1031,16 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetect
     if (!bmp.ok()) return nullptr;
     try {
         std::array<cv::Point2f, 4> q{};
-        if (!scan::detectDocument(bmp.mat(), q)) return nullptr;
-        jfloat v[8];
+        bool certain = false;
+        if (!scan::detectDocument(bmp.mat(), q, &certain)) return nullptr;
+        jfloat v[9];
         for (int i = 0; i < 4; ++i) {
             v[2 * i] = q[i].x;
             v[2 * i + 1] = q[i].y;
         }
-        jfloatArray out = env->NewFloatArray(8);
-        if (out) env->SetFloatArrayRegion(out, 0, 8, v);
+        v[8] = certain ? 1.f : 0.f;
+        jfloatArray out = env->NewFloatArray(9);
+        if (out) env->SetFloatArrayRegion(out, 0, 9, v);
         return out;
     } catch (const std::exception& e) {
         LOGE("Document detection failed: %s", e.what());
