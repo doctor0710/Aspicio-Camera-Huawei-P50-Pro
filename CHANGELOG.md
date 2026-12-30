@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Video, Slow motion and Time lapse always show a 16:9 viewfinder, the shape of the video, so it shows what is recorded and no longer changes when a recording starts. The 4:3 setting now applies to the photo modes only; Full screen stays full screen.
 - The Scan mode is now called Page Scan, so it isn't mistaken for the QR code scanner.
 - Page Scan finds pages better: a hard shadow across the page or a turned page no longer pulls a corner away, smaller pages (from about 4% of the picture) are found, and dark things such as a black keyboard are no longer taken for a page. When it isn't sure about the outline, it opens the corner editor so you can check it before the page is flattened.
 - The setup now asks for notifications together with the camera and microphone (Android 13 and up), so the quiet What's new notification after an update is on unless you decline. If you have already done the setup, turn it on in Settings > Advanced > What's new notifications.
@@ -25,7 +26,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Slow motion: the viewfinder no longer freezes for several seconds after a recording is stopped (seen on a Pixel 10 Pro XL).
-- Video at 60 fps really records 60 fps on phones whose camera does that only with a 16:9 viewfinder, such as the Pixel 10 Pro XL. It recorded 30 there. The viewfinder is 16:9 while 60 fps is set in Video.
+- Video at 60 fps really records 60 fps on phones whose camera does that only with a 16:9 viewfinder, such as the Pixel 10 Pro XL. It recorded 30 there.
 - Video at 60 fps: the video encoder is now set up for 60 fps. It was set up for 30, so each frame got about half the data it should have. Files at 60 fps get larger. Phones whose camera can't take photos during a recording at that rate keep the old setup.
 - Frame rate: 60 fps can only be chosen where the camera offers it at the chosen resolution. Before, the app let you pick it and recorded at 30 without saying so. (#76)
 - Fairphone (Gen. 6) and 6+: 60 fps at 1080p on the main and front camera. The phone doesn't list it, so the app never asked for it. (#76)
