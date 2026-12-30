@@ -218,6 +218,13 @@
             android:theme="@style/Theme.Camera" />
 
         <!-- This version's release notes: the "What's new" notification and Settings > About open it. -->
+        <!-- Settings > General > Save folder. adjustResize: the folder name field stays above the keyboard. -->
+        <activity
+            android:name=".SaveFolderActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Camera"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name=".WhatsNewActivity"
             android:exported="false"
