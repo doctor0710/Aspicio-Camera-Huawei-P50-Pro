@@ -1016,6 +1016,7 @@ fun CameraScreen(
                     onVideoFrameRateChange = { viewModel.updateVideoFrameRate(it) },
                     onHdrToggle = { viewModel.updateHdrPhoto(it) },
                     onRecordAudioToggle = { viewModel.updateRecordAudio(it) },
+                    onMicLevelChange = { viewModel.updateMicLevel(it) },
                     onGridModeChange = { viewModel.updateGridMode(it) },
                     onLevelerToggle = { viewModel.toggleLeveler() },
                     onLocationTaggingToggle = { viewModel.toggleLocationTagging() },
@@ -1131,6 +1132,18 @@ fun CameraScreen(
                 com.fearmikey.camera.ui.camera.RecordingTimerPill(
                     duration = uiState.recordingDuration,
                     isPaused = uiState.isPaused,
+                )
+            }
+            // Below the recording time, and below the manual controls' strip when that is there.
+            ReadInOwnScope(viewModel.soundWarning.collectAsState()) { warning ->
+                com.fearmikey.camera.ui.camera.SoundWarningPill(
+                    warning = if (uiState.isRecording && !uiState.isPaused) warning else com.fearmikey.camera.domain.model.SoundWarning.NONE,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(
+                            top = systemBarsPadding.calculateTopPadding() + com.fearmikey.camera.ui.camera.TopBarHeight +
+                                (if (uiState.isProMode) 100.dp else 48.dp),
+                        )
                 )
             }
 

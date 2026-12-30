@@ -60,6 +60,7 @@ import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FeatureSupport
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
+import com.fearmikey.camera.domain.model.MicLevel
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.SaveFolder
 import com.fearmikey.camera.domain.model.UserPreferences
@@ -71,6 +72,7 @@ import com.fearmikey.camera.domain.model.VolumeKeyAction
 import com.fearmikey.camera.domain.model.ZoomEnhance
 import com.fearmikey.camera.domain.model.ZoomEnhanceDenoise
 import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
+import com.fearmikey.camera.ui.settings.MicLevelSlider
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
 import com.fearmikey.camera.ui.settings.SaveFolderDialog
@@ -129,6 +131,7 @@ data class SettingsActions(
     val onVideoFrameRate: (VideoFrameRate) -> Unit = {},
     val onVideoStabilization: (VideoStabilization) -> Unit = {},
     val onVideoCodec: (VideoCodec) -> Unit = {},
+    val onMicLevel: (Int) -> Unit = {},
     val onZoomEnhanceDetail: (ZoomEnhanceDetail) -> Unit = {},
     val onZoomEnhanceDenoise: (ZoomEnhanceDenoise) -> Unit = {},
     /** Picks the launcher icon; applied when the app is left (LauncherIconSwitcher). */
@@ -234,6 +237,7 @@ class SettingsActivity : ComponentActivity() {
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
                     onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
                     onVideoCodec = { scope.launch { repository.updateVideoCodec(it) } },
+                    onMicLevel = { scope.launch { repository.updateMicLevel(it) } },
                     onZoomEnhanceDetail = { scope.launch { repository.updateZoomEnhanceDetail(it) } },
                     onZoomEnhanceDenoise = { scope.launch { repository.updateZoomEnhanceDenoise(it) } },
                     onAppIcon = { icon ->
@@ -406,6 +410,7 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
                 SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
+                if (prefs.recordAudio) MicLevelItem(prefs.micLevelDb, actions.onMicLevel)
                 SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, enabled = prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
                 SettingsItem(Icons.Outlined.Brightness4, "Optimize FPS", "At 60 fps, switch to 30 fps in low light for brighter, cleaner video, and back to 60 when there is light again (Video mode).", prefs.optimizeFps, onCheckedChange = { toggle(SettingToggle.OPTIMIZE_FPS, it) })
             }
@@ -585,6 +590,31 @@ fun SettingsItem(
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+/** "Mic level": a settings row with a slider under its text. */
+@Composable
+private fun MicLevelItem(db: Int, onChange: (Int) -> Unit) {
+    // Follows the thumb; stored when it is let go.
+    var shown by remember(db) { mutableIntStateOf(db) }
+    Column(Modifier.fillMaxWidth().padding(end = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                SettingsItem(
+                    Icons.Outlined.GraphicEq, "Mic level: ${MicLevel.label(shown)}",
+                    "How loud videos are recorded. Not on extra lenses that are separate cameras." +
+                        (MicLevel.hint(shown)?.let { " $it" } ?: ""),
+                )
+            }
+            if (shown != MicLevel.DEFAULT_DB) {
+                TextButton(onClick = {
+                    shown = MicLevel.DEFAULT_DB
+                    onChange(MicLevel.DEFAULT_DB)
+                }) { Text("Reset") }
+            }
+        }
+        MicLevelSlider(shown, onMove = { shown = it }, onDone = { onChange(shown) }, modifier = Modifier.padding(start = 56.dp))
     }
 }
 

@@ -29,6 +29,7 @@ import com.fearmikey.camera.domain.model.RearLens
 typealias MeteringPointProvider = (x: Float, y: Float, size: Float) -> MeteringPoint?
 
 private val NO_CROP = kotlinx.coroutines.flow.MutableStateFlow(1f)
+private val NO_WARNING = kotlinx.coroutines.flow.MutableStateFlow(com.fearmikey.camera.domain.model.SoundWarning.NONE)
 
 interface CaptureEngine {
     fun bindToLifecycle(
@@ -77,6 +78,9 @@ interface CaptureEngine {
      * stabilizer needs room around it. The viewfinder is scaled by it, so it shows what is recorded.
      */
     val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> get() = NO_CROP
+
+    /** Whether the running recording's sound is too loud, and why. Camera2 recordings can't tell (always NONE). */
+    val soundWarning: kotlinx.coroutines.flow.StateFlow<com.fearmikey.camera.domain.model.SoundWarning> get() = NO_WARNING
     fun pauseVideo()
     fun resumeVideo()
     fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)

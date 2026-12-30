@@ -316,6 +316,7 @@ class HybridCaptureEngine(
 
     override fun deliveredFrames(): Long = cameraXProvider.deliveredFrames()
     override val recordingCrop get() = cameraXProvider.recordingCrop
+    override val soundWarning get() = cameraXProvider.soundWarning
 
     override fun pauseVideo() {
         if (slowMoActive) camera2Provider.pauseVideo() else cameraXProvider.pauseVideo()

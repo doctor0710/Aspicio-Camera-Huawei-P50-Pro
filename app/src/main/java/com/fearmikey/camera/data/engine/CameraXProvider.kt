@@ -682,6 +682,8 @@ class CameraXProvider(
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
                 .apply { if (hevc) setVideoMimeType(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC) }
+                // Also at 0 dB, where it only listens for sound the microphone can't take.
+                .setMicLevelProcessor(MicLevelProcessor({ micClip }, ::showSoundWarning))
                 .build()
             return VideoCapture.Builder(recorder)
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
@@ -1242,6 +1244,17 @@ class CameraXProvider(
 
     private val _recordingCrop = kotlinx.coroutines.flow.MutableStateFlow(1f)
     override val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> = _recordingCrop
+
+    private val _soundWarning = kotlinx.coroutines.flow.MutableStateFlow(com.fearmikey.camera.domain.model.SoundWarning.NONE)
+    override val soundWarning: kotlinx.coroutines.flow.StateFlow<com.fearmikey.camera.domain.model.SoundWarning> = _soundWarning
+
+    /** Any thread. Not written as .value in the callbacks: Compose's lint check for that crashes on Kotlin 2.1+ classes. */
+    private fun showSoundWarning(warning: com.fearmikey.camera.domain.model.SoundWarning) {
+        _soundWarning.value = warning
+    }
+
+    /** The last started recording's Mic level, read by [MicLevelProcessor] on the audio thread. */
+    @Volatile private var micClip = MicLevelProcessor.Clip(com.fearmikey.camera.domain.model.MicLevel.DEFAULT_DB)
 
     /** Zoom relative to the main camera, also on a rear lens CameraX opens on its own. */
     private fun totalZoom(): Float = zoomRatio * (LensSelectors.labelScaleOf(lastCameraSelector) ?: 1f)
@@ -1850,6 +1863,8 @@ class CameraXProvider(
         val pending = videoCapture.output.prepareRecording(context, outputOptions)
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
         if (withAudio) pending.withAudioEnabled()
+        micClip = MicLevelProcessor.Clip(currentPrefs.micLevelDb)
+        showSoundWarning(com.fearmikey.camera.domain.model.SoundWarning.NONE)
         Log.i(TAG, "Recording: " + videoFormatNote())
         val stabilizer = appStabilizer
         AppStabilizerCheck.recording(true)
@@ -1870,6 +1885,7 @@ class CameraXProvider(
                     data?.stop()
                     if (clipData === data) clipData = null
                     AppStabilizerCheck.recording(false)
+                    showSoundWarning(com.fearmikey.camera.domain.model.SoundWarning.NONE)
                     // The zoom may have changed during the clip, which kept its stabilization.
                     checkStabilizationSoon()
                     val callback = videoCompletedCallback
