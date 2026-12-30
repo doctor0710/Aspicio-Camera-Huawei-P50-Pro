@@ -1,6 +1,7 @@
 package com.fearmikey.camera.ui.onboarding
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -117,6 +118,10 @@ private const val INSTANT_DENIAL_MS = 400L
 /** Android 13+ asks for notifications at run time; before that they are on unless turned off. */
 private val NOTIFICATIONS_ASKED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
+/** Only requested while [PermissionStatus.notifications] is false, so never below Android 13. */
+@SuppressLint("InlinedApi")
+private const val NOTIFICATION_PERMISSION = Manifest.permission.POST_NOTIFICATIONS
+
 /**
  * Which of the app's permissions are granted. [notifications] (the "What's new" notification
  * after an update, WhatsNewNotifier) is true below Android 13, where no permission exists.
@@ -135,7 +140,7 @@ data class PermissionStatus(
                 camera = granted(Manifest.permission.CAMERA),
                 microphone = granted(Manifest.permission.RECORD_AUDIO),
                 location = LOCATION_PERMISSIONS.any(::granted),
-                notifications = !NOTIFICATIONS_ASKED || granted(Manifest.permission.POST_NOTIFICATIONS),
+                notifications = !NOTIFICATIONS_ASKED || granted(NOTIFICATION_PERMISSION),
             )
         }
     }
@@ -240,15 +245,15 @@ fun OnboardingScreen(
                         onAllowCamera = { request(arrayOf(Manifest.permission.CAMERA)) },
                         onAllowMicrophone = { request(arrayOf(Manifest.permission.RECORD_AUDIO)) },
                         onAllowLocation = { if (permissions.location) onEnableLocation() else request(LOCATION_PERMISSIONS) },
-                        onAllowNotifications = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) request(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-                        },
+                        onAllowNotifications = { request(arrayOf(NOTIFICATION_PERMISSION)) },
                         onAllowRequired = {
-                            // Camera and microphone in one go, as the camera screen itself asks.
+                            // In one go: camera and microphone, as the camera screen itself asks, then
+                            // notifications, so "What's new" works without finding its own row.
                             request(
                                 listOfNotNull(
                                     Manifest.permission.CAMERA,
                                     Manifest.permission.RECORD_AUDIO.takeIf { !permissions.microphone && it !in blocked },
+                                    NOTIFICATION_PERMISSION.takeIf { !permissions.notifications && it !in blocked },
                                 ).toTypedArray()
                             )
                         },
@@ -432,7 +437,11 @@ private fun PermissionsPage(
         icon = Icons.Outlined.Lock,
         title = "Permissions",
         body = "Only the camera is required. The rest is optional and can be changed later in Android's settings.",
-        primaryLabel = if (permissions.camera) "Continue" else "Allow camera and microphone",
+        primaryLabel = when {
+            permissions.camera -> "Continue"
+            askNotifications && !permissions.notifications -> "Allow access"
+            else -> "Allow camera and microphone"
+        },
         onPrimary = if (permissions.camera) onContinue else onAllowRequired,
     ) {
         InfoCard {
