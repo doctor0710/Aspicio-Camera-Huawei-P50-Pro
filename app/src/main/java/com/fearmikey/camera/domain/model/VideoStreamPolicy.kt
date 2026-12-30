@@ -168,9 +168,27 @@ object VideoStreamPolicy {
      * is [chosen] for photos: the viewfinder shows what is recorded and stays the same before,
      * during and between them. Some cameras also run 60 fps only on 16:9 sizes (Pixel 10 Pro XL:
      * every 4:3 one needs 33 ms per frame), and one slow stream holds the whole camera at 30.
+     * Page Scan, Panorama and Astro save the whole 4:3 picture, so they don't show a square.
      */
-    fun viewfinderShape(mode: CameraMode, chosen: AspectRatio): AspectRatio =
-        if (CameraModes.isVideo(mode)) AspectRatio.RATIO_16_9 else chosen
+    fun viewfinderShape(mode: CameraMode, chosen: AspectRatio): AspectRatio = when {
+        CameraModes.isVideo(mode) -> AspectRatio.RATIO_16_9
+        chosen == AspectRatio.RATIO_1_1 && mode in WHOLE_PICTURE_MODES -> AspectRatio.RATIO_4_3
+        else -> chosen
+    }
+
+    private val WHOLE_PICTURE_MODES = setOf(CameraMode.SCAN, CameraMode.PANORAMA, CameraMode.ASTRO)
+
+    /**
+     * The shape of the frame on the screen. It turns 16:9 when the stream does ([wideStream],
+     * CaptureEngine.wideVideoViewfinder), not already when a video [mode] is picked: a 4:3 or square
+     * one would hide the ends of what is recorded. Full screen stays full screen.
+     */
+    fun viewfinderFrame(mode: CameraMode, chosen: AspectRatio, wideStream: Boolean): AspectRatio = when {
+        chosen == AspectRatio.RATIO_FULL -> chosen
+        wideStream -> AspectRatio.RATIO_16_9
+        CameraModes.isVideo(mode) -> chosen
+        else -> viewfinderShape(mode, chosen)
+    }
 
     /**
      * Landscape size the video modes' ImageCapture (snapshot while recording) aims for: the

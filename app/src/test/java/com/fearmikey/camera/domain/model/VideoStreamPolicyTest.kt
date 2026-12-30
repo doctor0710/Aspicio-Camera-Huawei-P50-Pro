@@ -102,9 +102,28 @@ class VideoStreamPolicyTest {
         for (chosen in AspectRatio.entries) {
             for (mode in CameraMode.entries) {
                 val video = mode == CameraMode.VIDEO || mode == CameraMode.SLOW_MO || mode == CameraMode.TIME_LAPSE
-                assertEquals("$mode", if (video) AspectRatio.RATIO_16_9 else chosen, VideoStreamPolicy.viewfinderShape(mode, chosen))
+                val wholePicture = mode == CameraMode.SCAN || mode == CameraMode.PANORAMA || mode == CameraMode.ASTRO
+                val expected = when {
+                    video -> AspectRatio.RATIO_16_9
+                    chosen == AspectRatio.RATIO_1_1 && wholePicture -> AspectRatio.RATIO_4_3
+                    else -> chosen
+                }
+                assertEquals("$mode", expected, VideoStreamPolicy.viewfinderShape(mode, chosen))
             }
         }
+    }
+
+    @Test
+    fun theFrameTurnsWideWithTheStreamAndFullScreenStays() {
+        for (chosen in listOf(AspectRatio.RATIO_4_3, AspectRatio.RATIO_1_1)) {
+            // Video is picked, its stream isn't there yet; then it is; back in Photo it is still there.
+            assertEquals(chosen, VideoStreamPolicy.viewfinderFrame(CameraMode.VIDEO, chosen, wideStream = false))
+            assertEquals(AspectRatio.RATIO_16_9, VideoStreamPolicy.viewfinderFrame(CameraMode.VIDEO, chosen, wideStream = true))
+            assertEquals(AspectRatio.RATIO_16_9, VideoStreamPolicy.viewfinderFrame(CameraMode.PHOTO, chosen, wideStream = true))
+            assertEquals(chosen, VideoStreamPolicy.viewfinderFrame(CameraMode.PHOTO, chosen, wideStream = false))
+        }
+        assertEquals(AspectRatio.RATIO_FULL, VideoStreamPolicy.viewfinderFrame(CameraMode.VIDEO, AspectRatio.RATIO_FULL, wideStream = true))
+        assertEquals(AspectRatio.RATIO_4_3, VideoStreamPolicy.viewfinderFrame(CameraMode.SCAN, AspectRatio.RATIO_1_1, wideStream = false))
     }
 
     @Test

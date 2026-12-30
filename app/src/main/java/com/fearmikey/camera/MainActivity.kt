@@ -148,6 +148,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
+import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.data.repository.MediaRepository
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.ui.settings.SettingsSheet
@@ -613,11 +614,10 @@ fun CameraScreen(
                 onViewfinderStalled = { viewModel.restartViewfinder() },
                 deliveredFrames = viewModel::deliveredFrames,
                 cameraBusy = uiState.isRecording || uiState.isProcessing || uiState.isPanoramaCapturing || uiState.astroSession != null,
-                // In the video modes the frame takes the video's shape when the stream does; a 4:3 one
-                // would hide the ends of what is recorded.
-                aspectRatio = uiState.userPreferences.aspectRatio.let {
-                    if (it == DomainAspectRatio.RATIO_4_3 && wideVideoViewfinder) DomainAspectRatio.RATIO_16_9 else it
-                },
+                // In the video modes the frame takes the video's shape when the stream does.
+                aspectRatio = VideoStreamPolicy.viewfinderFrame(
+                    uiState.currentMode, uiState.userPreferences.aspectRatio, wideVideoViewfinder,
+                ),
                 // The flow's value, not the Compose state: it is current even between frames, so
                 // several pinch events in one frame each build on the previous one.
                 zoomLevel = { viewModel.pinchZoomBase },
@@ -1471,6 +1471,7 @@ fun CameraPreview(
             DomainAspectRatio.RATIO_4_3 -> 3f / 4f
             DomainAspectRatio.RATIO_16_9 -> 9f / 16f
             DomainAspectRatio.RATIO_FULL -> 0f 
+            DomainAspectRatio.RATIO_1_1 -> 1f
         }
     }
 

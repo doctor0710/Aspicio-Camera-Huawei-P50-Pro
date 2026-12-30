@@ -442,7 +442,7 @@ class CameraXProvider(
     override val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean> = _wideVideoViewfinder
 
     private fun showShape(spec: BindingSpec) {
-        _wideVideoViewfinder.value = spec.preview.aspectRatio != currentPrefs.aspectRatio
+        _wideVideoViewfinder.value = spec.video && currentPrefs.aspectRatio != DomainAspectRatio.RATIO_16_9
     }
 
     /** Sound is on, and [ExternalMics] would record it with an external mic. */
@@ -515,7 +515,8 @@ class CameraXProvider(
         val aspectStrategy = when (spec.preview.aspectRatio) {
             DomainAspectRatio.RATIO_4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
             DomainAspectRatio.RATIO_16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-            DomainAspectRatio.RATIO_FULL -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            // Both show, and crop their photos to, a part of the 4:3 picture.
+            DomainAspectRatio.RATIO_FULL, DomainAspectRatio.RATIO_1_1 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
         }
 
         // Aim for the sensor's full resolution (binning reduces it to ~12MP later). MAX also
@@ -2880,12 +2881,10 @@ class CameraXProvider(
 
     /**
      * Long/short crop that makes a photo match the viewfinder, or null when the capture stream
-     * already has its shape: only the full-screen viewfinder crops (the 4:3 stream).
+     * already has its shape: only the full-screen and square viewfinders crop (the 4:3 stream).
      */
     private fun photoCropAspect(): Float? =
-        if (currentPrefs.aspectRatio == DomainAspectRatio.RATIO_FULL) {
-            FrameGeometry.photoAspect(currentPrefs.aspectRatio, viewfinderWOverH)
-        } else null
+        FrameGeometry.streamCropAspect(currentMode, currentPrefs.aspectRatio, viewfinderWOverH)
 
     /**
      * Crops photos saved by CameraX to the viewfinder. The ratio is given in the target

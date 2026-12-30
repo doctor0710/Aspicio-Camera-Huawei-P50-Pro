@@ -95,6 +95,7 @@ The full spec sheet for each mode is below.
 - **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (two small on-device networks, MediaPipe's palm detector and hand landmark model run with ONNX Runtime, so peace signs, pointing fingers and thumbs-up don't start it; no network access).
 - Lens switching for ultra wide and telephoto lenses that some phones (some Xiaomi, Poco, Motorola, older Samsung) list outside the default camera, including video on them.
 - Zoom buttons that match the phone's actual lenses and end at twice the longest one (e.g. .5 / 1x / 2x / 5x / 10x), with smooth glides between them. Pinch goes further: Photo zooms past the camera's own limit up to 100x (a 30x camera reaches 100x, a 10x camera 33x) by cropping the viewfinder and the photo; Zoom Enhance then works on that crop.
+- Photo ratios 4:3, 16:9, square (1:1) and full screen.
 - Grid overlays (3×3, 4×4, golden ratio), horizon leveler (landscape) and top-down leveler, pinch to zoom with live zoom readout, double-tap to switch camera, volume-key shutter, one-tap flash Auto Night / Auto flash / On / Off.
 - Face, hand and code boxes that follow their subject frame by frame (using the camera's own face detection where available).
 - Controls rotate with the device in landscape.

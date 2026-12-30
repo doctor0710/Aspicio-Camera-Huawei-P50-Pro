@@ -99,7 +99,7 @@ class ZoomBurstMerger(
         }
     }
 
-    /** Center crop to the viewfinder's shape (the stream was picked with it, so this is small). */
+    /** Center crop to the viewfinder's shape (small, as the stream was picked with it, except for a square). */
     private fun cropToView(bitmap: Bitmap): Bitmap {
         val shape = aspect ?: return bitmap
         val box = FrameGeometry.centerCrop(bitmap.width, bitmap.height, shape)

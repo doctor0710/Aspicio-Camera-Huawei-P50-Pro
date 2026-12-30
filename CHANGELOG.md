@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Microphone (Settings > Video): videos can be recorded with an external mic, on every lens. Automatic, the default, uses a USB or wired mic while one is plugged in. A Bluetooth mic or headset is used when you choose Bluetooth; it takes about a second to connect as a recording starts, and the phone's mic fills in until then. Phone always uses the phone's own microphones.
 - While recording, a small note below the time says when the sound is too loud: "Mic level too high" when the boost has to be held back all the time, or "Sound too loud for the mic" when the microphone itself can't take it (that one also without a boost).
 - Save to (Settings > General, while an SD card is in the phone): keep new photos and videos on the SD card, in the same folders as on the phone, Astro's too. If the card is missing, read-only, nearly full (under 100 MB free) or fails, new files go to the phone and a message says so. A video stops, and is saved, before the card is full; on a FAT32 card also just before 4 GB, the most such a card takes in one file. A video is lost if the card is taken out while it records.
+- Square photos: Ratio in the camera's settings has a fourth choice, Square (1:1). The viewfinder turns square and photos are saved as you see them, cut from the middle of the 4:3 picture (12 MP becomes about 9 MP). The RAW file of RAW + JPEG keeps the whole picture, videos stay 16:9, and Page Scan, Panorama and Astro keep their own shape.
 
 ### Changed
 

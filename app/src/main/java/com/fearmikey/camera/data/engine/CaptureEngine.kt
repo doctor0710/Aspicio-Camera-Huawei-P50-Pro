@@ -128,7 +128,7 @@ interface CaptureEngine {
 
     /**
      * Width / height of the visible viewfinder (portrait UI). Photos are cropped to what it
-     * shows (the full-screen ratio crops the 4:3 stream) and Camera2 maps taps through it.
+     * shows (the full-screen and square ratios crop the 4:3 stream) and Camera2 maps taps through it.
      */
     fun setViewfinderAspectRatio(widthOverHeight: Float)
     fun setFlashMode(flashMode: FlashMode)

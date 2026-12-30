@@ -567,15 +567,15 @@ class Camera2Provider(
     private fun photoAspect(): Float? = FrameGeometry.photoAspect(currentPrefs.aspectRatio, viewfinderWOverH)
 
     /**
-     * Output size for [format] of at most [maxPixels] matching the viewfinder ([aspect]), see
-     * [FrameGeometry.pickSize]. [preferExact]: a size of exactly that shape if there is one
-     * (the camera's JPEG is then saved without re-encoding).
+     * Output size for [format] of at most [maxPixels] matching the viewfinder ([aspect]; 4:3 for
+     * the square one), see [FrameGeometry.pickSize]. [preferExact]: a size of exactly that shape
+     * if there is one (the camera's JPEG is then saved without re-encoding, unless it is square).
      */
     private fun pickSize(
         chars: CameraCharacteristics,
         format: Int,
         maxPixels: Long,
-        aspect: Float? = photoAspect(),
+        aspect: Float? = FrameGeometry.captureAspect(currentPrefs.aspectRatio, viewfinderWOverH),
         preferExact: Boolean = false,
     ): Size {
         val sizes = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]?.getOutputSizes(format)
@@ -2239,7 +2239,7 @@ class Camera2Provider(
     private fun captureStill(camera: CameraDevice, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
         val chars = characteristics(camera)
         // The camera's own JPEG is saved as is when it already has the viewfinder's shape;
-        // otherwise (e.g. the full-screen ratio) it is cropped in finishJpeg. The DNG keeps the
+        // otherwise (the full-screen and square ratios) it is cropped in finishJpeg. The DNG keeps the
         // whole sensor: RAW editors crop.
         val jpegSize = pickSize(chars, ImageFormat.JPEG, Long.MAX_VALUE, preferExact = true)
         val wantRaw = currentPrefs.saveMode == ImageSaveMode.RAW_JPEG && supportsRaw(chars)
