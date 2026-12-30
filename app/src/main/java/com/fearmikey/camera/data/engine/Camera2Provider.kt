@@ -226,6 +226,7 @@ class Camera2Provider(
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     cameraDevice = camera
+                    CaptureSilencer.mute(camera, vibrationOnly = currentMode == CameraMode.TIME_LAPSE)
                     onOpened(camera)
                 }
 
