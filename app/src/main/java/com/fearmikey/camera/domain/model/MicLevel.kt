@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 /** "Mic level" (Settings > Video): how much louder or quieter than the microphone a video's sound is saved. */
 object MicLevel {
     const val MIN_DB = -15
-    const val MAX_DB = 10
+    const val MAX_DB = 20
     /** The sound is left exactly as recorded. */
     const val DEFAULT_DB = 0
 
