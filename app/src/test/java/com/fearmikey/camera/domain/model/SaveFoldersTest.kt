@@ -72,4 +72,13 @@ class SaveFoldersTest {
         )
         assertTrue(MediaKind.entries.map { it.label }.toSet().size == MediaKind.entries.size)
     }
+
+    @Test
+    fun theSettingsOfferThePresetsAndEachFolderInUseOnce() {
+        assertEquals(SaveFolder.presets, SaveFolders().choices)
+        val clips = SaveFolder.of(SaveParent.PICTURES, "Clips")!!
+        val trip = SaveFolder.of(SaveParent.DCIM, "Trip")!!
+        val folders = SaveFolders(trip, mapOf(MediaKind.VIDEO to clips, MediaKind.SLOW_MOTION to clips, MediaKind.NIGHT to SaveFolder.CAMERA))
+        assertEquals(SaveFolder.presets + trip + clips, folders.choices)
+    }
 }

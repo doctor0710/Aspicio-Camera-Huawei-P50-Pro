@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Save folder (Settings > General): Portrait, Night, Slow motion, Time lapse, Video, Panorama, Long exposure and Page Scan can each have a folder of their own. Until you choose one, they go to the main folder as before. Files you already have are not moved, and Astro keeps saving to DCIM/Astro.
+- Save folder (Settings > General): Portrait, Night, Slow motion, Time lapse, Video, Panorama, Long exposure and Page Scan can each have a folder of their own. Until you choose one, they go to the default folder as before. The setting is now a screen of its own instead of a popup, and offers the folders you already use. Files you already have are not moved, and Astro keeps saving to DCIM/Astro.
 - Mic level: a slider below Record audio (Video settings > More, and Settings > Video) records videos up to 10 dB louder, for phones whose microphone is too quiet, or up to 15 dB quieter. At 0 dB, the default, the sound stays exactly as the microphone delivers it. A boost can't distort loud sounds: a limiter turns them down in time. It also applies to videos taken by holding the shutter, but not to extra lenses that are separate cameras, where the slider is off.
 - Microphone (Settings > Video): videos can be recorded with an external mic, on every lens. Automatic, the default, uses a USB or wired mic while one is plugged in. A Bluetooth mic or headset is used when you choose Bluetooth; it takes about a second to connect as a recording starts, and the phone's mic fills in until then. Phone always uses the phone's own microphones.
 - While recording, a small note below the time says when the sound is too loud: "Mic level too high" when the boost has to be held back all the time, or "Sound too loud for the mic" when the microphone itself can't take it (that one also without a boost).
@@ -19,10 +19,6 @@ All notable changes to this project will be documented in this file.
 - Page Scan finds pages better: a hard shadow across the page or a turned page no longer pulls a corner away, smaller pages (from about 4% of the picture) are found, and dark things such as a black keyboard are no longer taken for a page. When it isn't sure about the outline, it opens the corner editor so you can check it before the page is flattened.
 - The setup now asks for notifications together with the camera and microphone (Android 13 and up), so the quiet What's new notification after an update is on unless you decline. If you have already done the setup, turn it on in Settings > Advanced > What's new notifications.
 
-### Improved
-
-- Notifications, calls and alarms no longer make a sound or vibrate while you record a video or take a photo, so they can't end up in the video or shake the shot. They still arrive, and everything is back to normal right after. Astro and Time lapse, which can run for hours, only stop the vibration, so an alarm still rings.
-
 ### Fixed
 
 - Slow motion: the viewfinder no longer freezes for several seconds after a recording is stopped (seen on a Pixel 10 Pro XL).
@@ -31,6 +27,11 @@ All notable changes to this project will be documented in this file.
 - Frame rate: 60 fps can only be chosen where the camera offers it at the chosen resolution. Before, the app let you pick it and recorded at 30 without saying so. (#76)
 - Fairphone (Gen. 6) and 6+: 60 fps at 1080p on the main and front camera. The phone doesn't list it, so the app never asked for it. (#76)
 - Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
+
+### Improved
+
+- Photos always use the lens's optical stabilization where it has one, and never electronic stabilization, which is meant for video. Until now plain, Portrait, HDR and RAW photos left the choice to the phone. Video stabilization is unchanged.
+- Notifications, calls and alarms no longer make a sound or vibrate while you record a video or take a photo, so they can't end up in the video or shake the shot. They still arrive, and everything is back to normal right after. Astro and Time lapse, which can run for hours, only stop the vibration, so an alarm still rings.
 
 ## [1.7.0] - 2026-12-29
 

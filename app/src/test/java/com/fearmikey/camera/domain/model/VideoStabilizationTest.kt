@@ -44,6 +44,22 @@ class VideoStabilizationTest {
     }
 
     @Test
+    fun photosUseOnlyTheOpticalOne() {
+        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, VideoStabilizationPolicy.OPTICAL_ON), VideoStabilizationPolicy.forPhoto(withOis))
+        // A lens without it: nothing to switch on, and still no electronic stabilization.
+        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, null), VideoStabilizationPolicy.forPhoto(withoutOis))
+        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, null), VideoStabilizationPolicy.forPhoto(null))
+    }
+
+    @Test
+    fun onlyHandheldPhotoModesUseThePhotoChoice() {
+        assertEquals(
+            setOf(CameraMode.PHOTO, CameraMode.PORTRAIT, CameraMode.NIGHT_SIGHT, CameraMode.LONG_EXPOSURE),
+            CameraMode.entries.filter(VideoStabilizationPolicy::appliesToPhotosIn).toSet(),
+        )
+    }
+
+    @Test
     fun standardIsPreviewStabilizationWhenListedOnAndroid13Plus() {
         // Whether the lens has optical stabilization makes no difference.
         for (ois in listOf(withOis, withoutOis, null)) {

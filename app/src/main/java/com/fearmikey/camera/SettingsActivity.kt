@@ -66,7 +66,6 @@ import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FeatureSupport
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
-import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.ConnectedMics
 import com.fearmikey.camera.domain.model.MicChoice
 import com.fearmikey.camera.domain.model.MicLevel
@@ -90,7 +89,6 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
 import com.fearmikey.camera.ui.settings.MicLevelSlider
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
-import com.fearmikey.camera.ui.settings.SaveFoldersDialog
 import com.fearmikey.camera.ui.settings.saveFoldersSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -123,7 +121,7 @@ enum class SettingToggle {
 private enum class SettingsDialog {
     GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
-    VIDEO_CODEC, MICROPHONE, SAVE_FOLDER, SAVE_STORAGE,
+    VIDEO_CODEC, MICROPHONE, SAVE_STORAGE,
 }
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
@@ -138,9 +136,8 @@ private val ThirdPartyLicenses = listOf(
 /** Every action the settings list can trigger; keeps the list composable previewable. */
 data class SettingsActions(
     val onToggle: (SettingToggle, Boolean) -> Unit = { _, _ -> },
-    val onSaveFolder: (SaveFolder) -> Unit = {},
-    /** A folder for one kind of photo or video; null = same as the main folder. */
-    val onKindSaveFolder: (MediaKind, SaveFolder?) -> Unit = { _, _ -> },
+    /** The folders for new photos and videos (SaveFolderActivity). */
+    val onOpenSaveFolder: () -> Unit = {},
     val onSaveStorage: (SaveStorage) -> Unit = {},
     val onGridMode: (GridMode) -> Unit = {},
     val onVolumeKeyAction: (VolumeKeyAction) -> Unit = {},
@@ -248,8 +245,7 @@ class SettingsActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onSaveFolder = { scope.launch { repository.updateSaveFolder(it) } },
-                    onKindSaveFolder = { kind, folder -> scope.launch { repository.updateSaveFolder(kind, folder) } },
+                    onOpenSaveFolder = { startActivity(Intent(this, SaveFolderActivity::class.java)) },
                     onSaveStorage = { scope.launch { repository.updateSaveStorage(it) } },
                     onGridMode = { scope.launch { repository.updateGridMode(it) } },
                     onVolumeKeyAction = { scope.launch { repository.updateVolumeKeyAction(it) } },
@@ -395,7 +391,6 @@ fun SettingsList(
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
         SettingsDialog.MICROPHONE -> ChoiceDialog("Microphone", MicChoice.entries, prefs.microphone, { it.label }, { actions.onMicrophone(it); close() }, close, description = { it.description })
         SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", VideoCodec.entries, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
-        SettingsDialog.SAVE_FOLDER -> SaveFoldersDialog(prefs.saveFolders, onMain = actions.onSaveFolder, onKind = actions.onKindSaveFolder, onDismiss = close)
         SettingsDialog.SAVE_STORAGE -> ChoiceDialog("Save to", SaveStorage.entries, prefs.saveFolders.storage, { it.label }, { actions.onSaveStorage(it); close() }, close)
         null -> Unit
     }
@@ -429,7 +424,7 @@ fun SettingsList(
                         onClick = { dialog = SettingsDialog.SAVE_STORAGE },
                     )
                 }
-                SettingsItem(Icons.Outlined.Folder, "Save folder", "${saveFoldersSummary(prefs.saveFolders)} · for new photos and videos. The ones you already have are not moved.", onClick = { dialog = SettingsDialog.SAVE_FOLDER })
+                SettingsItem(Icons.Outlined.Folder, "Save folder", saveFoldersSummary(prefs.saveFolders), onClick = actions.onOpenSaveFolder)
                 SettingsItem(Icons.Outlined.QrCodeScanner, "Scan QR codes & barcodes", "Outline codes in view and suggest an action (Photo mode). Also scan from an image. Decoded on-device.", prefs.scanQrCodes, onCheckedChange = { toggle(SettingToggle.SCAN_CODES, it) })
             }
         }
