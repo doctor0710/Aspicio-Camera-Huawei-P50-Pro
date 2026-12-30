@@ -113,6 +113,7 @@ import com.fearmikey.camera.ui.camera.FocusStatus
 import com.fearmikey.camera.ui.camera.detectViewfinderTaps
 import com.fearmikey.camera.ui.camera.formatZoom
 import com.fearmikey.camera.data.engine.CameraXProvider
+import com.fearmikey.camera.data.engine.ExternalMics
 import com.fearmikey.camera.data.engine.DeviceChecker
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
 import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
@@ -226,14 +227,17 @@ open class MainActivity : ComponentActivity() {
         }
         val processor = ImageProcessor(this)
         val userPreferencesRepository = UserPreferencesRepository(this)
-        val mediaSaver = MediaSaver(this, saveFolder = {
+        val mediaSaver = MediaSaver(this, saveFolders = {
             val state = if (::viewModel.isInitialized) viewModel.uiState.value else null
             // Over the lock screen the camera shows before the settings are read: a shot that early waits for them.
-            if (state?.preferencesLoaded == true) state.userPreferences.saveFolder
-            else runBlocking { userPreferencesRepository.saveFolder() }
+            if (state?.preferencesLoaded == true) state.userPreferences.saveFolders
+            else runBlocking { userPreferencesRepository.saveFolders() }
+        }, onCardProblem = { problem ->
+            runOnUiThread { if (::viewModel.isInitialized) viewModel.onCardProblem(problem) }
         })
-        val cameraXProvider = CameraXProvider(this, processor, mediaSaver, geotag)
-        val camera2Provider = Camera2Provider(this, processor, mediaSaver, geotag)
+        val externalMics = ExternalMics(this).also(lifecycle::addObserver)
+        val cameraXProvider = CameraXProvider(this, processor, mediaSaver, externalMics, geotag)
+        val camera2Provider = Camera2Provider(this, processor, mediaSaver, externalMics, geotag)
         val hybridCaptureEngine = HybridCaptureEngine(cameraXProvider, camera2Provider)
         val mediaRepository = MediaRepository(this)
         viewModel = CameraViewModel(
@@ -498,6 +502,7 @@ fun CameraScreen(
 
     // Live code outlines are mapped onto this view (see CodeOutlineOverlay).
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    val wideVideoViewfinder by viewModel.wideVideoViewfinder.collectAsState()
     // Underwater mode on a camera that can't apply it: a tinted viewfinder (the photo is corrected after saving).
     val underwaterTint by viewModel.underwaterPreviewTint.collectAsState()
     LaunchedEffect(previewView, underwaterTint) {
@@ -608,7 +613,11 @@ fun CameraScreen(
                 onViewfinderStalled = { viewModel.restartViewfinder() },
                 deliveredFrames = viewModel::deliveredFrames,
                 cameraBusy = uiState.isRecording || uiState.isProcessing || uiState.isPanoramaCapturing || uiState.astroSession != null,
-                aspectRatio = uiState.userPreferences.aspectRatio,
+                // At 60 fps the frame takes the video's shape where the stream does; a 4:3 one would
+                // hide the ends of what is recorded.
+                aspectRatio = uiState.userPreferences.aspectRatio.let {
+                    if (it == DomainAspectRatio.RATIO_4_3 && wideVideoViewfinder) DomainAspectRatio.RATIO_16_9 else it
+                },
                 // The flow's value, not the Compose state: it is current even between frames, so
                 // several pinch events in one frame each build on the previous one.
                 zoomLevel = { viewModel.pinchZoomBase },

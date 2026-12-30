@@ -85,6 +85,7 @@ The full spec sheet for each mode is below.
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
 - **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong; Standard uses the app's own gyro stabilizer where the phone is suited to it), smooth zoom while recording, torch, 10-bit **HDR video** (HLG), H.265 (default, on phones with the hardware for it) or H.264 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
+- **External microphones**: USB and wired mics are used while they are plugged in, Bluetooth mics when chosen (Settings > Video > Microphone).
 - **Mic level**: record videos up to 10 dB louder or 15 dB quieter, with a limiter against distortion and a note while recording when the sound is too loud (not on lenses that record through Camera2).
 - **Macro focus** mode.
 - **Underwater** mode: restores the reds and greens water takes out (camera color control where the phone allows it, else photos are corrected after saving).
@@ -103,7 +104,7 @@ The full spec sheet for each mode is below.
 - Optional geotagging through the framework `LocationManager`.
 - Works as the lock-screen camera.
 - **First-launch setup**: asks for the permissions (only the camera is required; microphone, location and notifications are optional), shows which camera the power button's double press opens, unlocked and from the lock screen, and brings up Android's own "Open with" dialog to make it this one, then tests the phone: Zoom Enhance is only offered where its AI upscaler runs and is fast enough. Can be run again from Settings.
-- **Save folder**: photos and videos go to `DCIM/Camera`, `Pictures/Aspicio` or a folder name of your own in `DCIM` or `Pictures` (Settings > General; not on an SD card).
+- **Save folder**: photos and videos go to `DCIM/Camera`, `Pictures/Aspicio` or a folder name of your own in `DCIM` or `Pictures` (Settings > General). Portrait, Night, Slow motion, Time lapse, Video, Panorama, Long exposure and Page Scan can each have their own folder. With an SD card in the phone, all of them can be on the card instead; when the card is missing, full or fails, files go to the phone and the app says so.
 - **What's new** notification: the first time the app opens after an update, one quiet notification (no sound, no popup, never a prompt over the camera) lists what changed; tapping it shows the notes in the app, also under Settings > About > What's new. Needs the optional notification permission on Android 13+ (asked in the setup together with the camera, or by Settings > Advanced > What's new notifications); without it nothing is shown. The notes ship inside the app, nothing is downloaded.
 
 <p align="center"><img src="docs/readme/divider.svg" width="100%" alt=""></p>

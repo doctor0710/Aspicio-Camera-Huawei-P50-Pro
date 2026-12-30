@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.fearmikey.camera.data.engine.processing.ImageTags
 import com.fearmikey.camera.data.repository.MediaSaver
+import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.JpegIcc
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -172,7 +173,7 @@ class PhotoColorDeviceTest {
     fun mediaSaverKeepsGainmapAndP3ThroughExif() {
         // MediaSaver rewrites EXIF after encoding; the gain map and profile must survive it.
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val uri = MediaSaver(context).saveJpeg(photo(p3), "TEST_ULTRAHDR")
+        val uri = MediaSaver(context).saveJpeg(photo(p3), MediaKind.PHOTO, "TEST_ULTRAHDR")
         assertNotNull(uri)
         try {
             val bytes = context.contentResolver.openInputStream(uri!!)!!.use { it.readBytes() }
