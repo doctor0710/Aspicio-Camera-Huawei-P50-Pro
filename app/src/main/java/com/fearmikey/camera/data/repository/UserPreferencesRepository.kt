@@ -55,6 +55,7 @@ class UserPreferencesRepository(private val context: Context) {
         val OPTIMIZE_FPS = booleanPreferencesKey("optimize_fps")
         val AUDIO_ZOOM = booleanPreferencesKey("audio_zoom")
         val RECORD_AUDIO = booleanPreferencesKey("record_audio")
+        val MIC_LEVEL_DB = intPreferencesKey("mic_level_db")
         val VOLUME_KEY_ACTION = stringPreferencesKey("volume_key_action")
         val SCAN_QR_CODES = booleanPreferencesKey("scan_qr_codes")
         val DOUBLE_TAP_SWITCH = booleanPreferencesKey("double_tap_switch")
@@ -152,6 +153,7 @@ class UserPreferencesRepository(private val context: Context) {
                 optimizeFps = preferences[PreferencesKeys.OPTIMIZE_FPS] ?: false,
                 audioZoom = preferences[PreferencesKeys.AUDIO_ZOOM] ?: false,
                 recordAudio = preferences[PreferencesKeys.RECORD_AUDIO] ?: true,
+                micLevelDb = MicLevel.clamp(preferences[PreferencesKeys.MIC_LEVEL_DB] ?: MicLevel.DEFAULT_DB),
                 // Migrates the old boolean: an explicit "off" maps to normal volume behavior.
                 volumeKeyAction = enumOr(
                     preferences[PreferencesKeys.VOLUME_KEY_ACTION],
@@ -316,6 +318,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateOptimizeFps(enabled: Boolean) = put(PreferencesKeys.OPTIMIZE_FPS, enabled)
     suspend fun updateAudioZoom(enabled: Boolean) = put(PreferencesKeys.AUDIO_ZOOM, enabled)
     suspend fun updateRecordAudio(enabled: Boolean) = put(PreferencesKeys.RECORD_AUDIO, enabled)
+    suspend fun updateMicLevel(db: Int) = put(PreferencesKeys.MIC_LEVEL_DB, MicLevel.clamp(db))
     suspend fun updateVolumeKeyAction(action: VolumeKeyAction) = put(PreferencesKeys.VOLUME_KEY_ACTION, action.name)
     suspend fun updateScanQrCodes(enabled: Boolean) = put(PreferencesKeys.SCAN_QR_CODES, enabled)
     suspend fun updateDoubleTapSwitch(enabled: Boolean) = put(PreferencesKeys.DOUBLE_TAP_SWITCH, enabled)
