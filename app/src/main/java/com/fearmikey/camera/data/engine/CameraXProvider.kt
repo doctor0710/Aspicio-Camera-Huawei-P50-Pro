@@ -108,8 +108,13 @@ class CameraXProvider(
     private val context: Context,
     private val processor: ImageProcessor,
     private val mediaSaver: MediaSaver,
+    private val externalMics: ExternalMics,
     private val locationProvider: () -> Location?,
 ) : CaptureEngine {
+
+    init {
+        externalMics.onChange = ::microphoneMayHaveChanged
+    }
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageCapture: ImageCapture? = null
@@ -366,6 +371,8 @@ class CameraXProvider(
         val hdrVideo: Boolean = false,
         /** Video format is H.265, and the phone encodes this size and rate in hardware ([videoCodecFor]). */
         val hevc: Boolean = false,
+        /** The recorder takes its sound from an external mic ([externalMicWanted]); an audio source is build time. */
+        val externalMic: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
         /** Stabilization is the app stabilizer and these settings allow it ([appStabilizerWanted]). */
@@ -412,6 +419,7 @@ class CameraXProvider(
             videoResolution = currentPrefs.videoResolution,
             hdrVideo = video && currentPrefs.hdrVideo,
             hevc = video && videoCodecFor(currentPrefs).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC,
+            externalMic = video && externalMicWanted(),
             mirrorVideo = video && currentPrefs.mirrorSelfies,
             appStabilizer = video && appStabilizerWanted(currentPrefs, selector),
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
@@ -424,6 +432,23 @@ class CameraXProvider(
                 selector != CameraSelector.DEFAULT_FRONT_CAMERA,
             ultraHdr = PhotoColor.wantsUltraHdr(currentPrefs, currentMode),
         )
+    }
+
+    /** Sound is on, and [ExternalMics] would record it with an external mic. */
+    private fun externalMicWanted(): Boolean =
+        currentPrefs.recordAudio && externalMics.use(currentPrefs) != com.fearmikey.camera.domain.model.MicUse.PHONE
+
+    /**
+     * The setting or a connected mic changed: binds again when the recorder needs another audio source.
+     * Not during a recording (Android then moves to another mic by itself) and not before the session is
+     * open: [onSessionReady] comes back here.
+     */
+    private fun microphoneMayHaveChanged() {
+        val bound = boundSpec ?: return
+        if (activeRecording != null || camera == null || !bound.video || !sessionGate.ready) return
+        if (bound.externalMic == externalMicWanted()) return
+        Log.i(TAG, "Microphone: ${externalMics.use(currentPrefs)}")
+        rebind()
     }
 
     /** What Video mode records SDR with; HDR is always H.265. */
@@ -689,6 +714,7 @@ class CameraXProvider(
                 .setQualitySelector(qualitySelector)
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
+                .apply { if (spec.externalMic) useExternalMic() }
                 .apply { if (hevc) setVideoMimeType(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC) }
                 // Also at 0 dB, where it only listens for sound the microphone can't take.
                 .setMicLevelProcessor(MicLevelProcessor({ micClip }, ::showSoundWarning))
@@ -1167,6 +1193,7 @@ class CameraXProvider(
 
     private fun onSessionReady() {
         appStabilizerMayHaveChanged()
+        microphoneMayHaveChanged()
         warmUpAppStabilizer()
     }
 
@@ -1656,6 +1683,7 @@ class CameraXProvider(
         if (needsRebind) rebind() else if (liveChanged) applyProConfigLive()
         if (!needsRebind && !liveChanged && underwaterChanged) applyProConfigLive()
         if (!needsRebind && appStabilizerChanged) appStabilizerMayHaveChanged()
+        if (!needsRebind) microphoneMayHaveChanged()
         warmUpAppStabilizer()
     }
 
@@ -1890,7 +1918,10 @@ class CameraXProvider(
 
         val pending = videoCapture.output.prepareRecording(context, outputOptions)
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
-        if (withAudio) pending.withAudioEnabled()
+        if (withAudio) {
+            pending.withAudioEnabled()
+            if (boundSpec?.externalMic == true) externalMics.begin(externalMics.use(currentPrefs))
+        }
         micClip = MicLevelProcessor.Clip(currentPrefs.micLevelDb)
         showSoundWarning(com.fearmikey.camera.domain.model.SoundWarning.NONE)
         Log.i(TAG, "Recording: " + videoFormatNote())
@@ -1911,6 +1942,7 @@ class CameraXProvider(
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
                     silencer.end(CaptureSilencer.Capture.RECORDING)
+                    externalMics.end()
                     stabilizer?.endClip()
                     data?.stop()
                     if (clipData === data) clipData = null
