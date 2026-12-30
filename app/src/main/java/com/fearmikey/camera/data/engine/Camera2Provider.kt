@@ -2834,13 +2834,13 @@ class Camera2Provider(
     /** Background thread. Drops a recording that failed to start: deletes the file, closes the camera. */
     private fun abortSlowMo() {
         recordingToken++
+        closeCamera() // before the recorder, see finishRecording
         mediaRecorder?.release()
         mediaRecorder = null
         slowMoPfd?.close()
         slowMoPfd = null
         slowMoUri?.let { context.contentResolver.delete(it, null, null) }
         slowMoUri = null
-        closeCamera()
         releaseRecordingPreviewSurface()
     }
 
@@ -2855,9 +2855,15 @@ class Camera2Provider(
 
     /** Background thread. Saves the recording and closes the camera; exactly one callback. */
     private fun finishRecording(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+        val start = android.os.SystemClock.elapsedRealtime()
         recordingToken++ // a start that is still opening the camera backs out
         val uri = slowMoUri
         var ok = mediaRecorder != null
+        // The camera first: closing it waits until it has let go of its frames. Stopping the recorder
+        // takes the surface away from a camera still sending 120 or 240 frames a second; on a Pixel 10
+        // Pro XL its driver then hung and crashed, and the viewfinder stood still for seconds.
+        closeCamera()
+        val closed = android.os.SystemClock.elapsedRealtime()
         try {
             mediaRecorder?.stop()
         } catch (e: RuntimeException) {
@@ -2870,8 +2876,8 @@ class Camera2Provider(
         slowMoPfd?.close()
         slowMoPfd = null
         slowMoUri = null
-        closeCamera()
         releaseRecordingPreviewSurface()
+        Log.i(TAG, "Recording stopped: camera closed in ${closed - start} ms, file finished in ${android.os.SystemClock.elapsedRealtime() - closed} ms")
 
         when {
             // Stopped before the camera was even open.
