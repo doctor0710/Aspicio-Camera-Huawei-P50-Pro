@@ -323,16 +323,24 @@ fun PhotoSettings(
                 AspectRatio.RATIO_4_3 -> "Full image (4:3)"
                 AspectRatio.RATIO_16_9 -> "Wide (16:9)"
                 AspectRatio.RATIO_FULL -> "Full screen"
+                AspectRatio.RATIO_1_1 -> "Square (1:1)"
             },
             currentValue = userPreferences.aspectRatio,
             options = AspectRatio.entries,
             onOptionSelected = onAspectRatioChange,
-            optionDescription = { if (it == AspectRatio.RATIO_FULL) "Full screen" else it.value },
+            optionDescription = {
+                when (it) {
+                    AspectRatio.RATIO_FULL -> "Full screen"
+                    AspectRatio.RATIO_1_1 -> "Square (1:1)"
+                    else -> it.value
+                }
+            },
             iconProvider = { ratio, tint, _ ->
                 when (ratio) {
                     AspectRatio.RATIO_4_3 -> RatioGlyph(16.dp, 21.dp, tint)
                     AspectRatio.RATIO_16_9 -> RatioGlyph(12.dp, 21.dp, tint)
                     AspectRatio.RATIO_FULL -> OptionIcon(Icons.Default.CropFree, tint)
+                    AspectRatio.RATIO_1_1 -> RatioGlyph(18.dp, 18.dp, tint)
                 }
             }
         )
@@ -675,7 +683,7 @@ private fun OptionIcon(icon: ImageVector, tint: Color) {
     Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
 }
 
-/** Outlined frame with the photo's shape (4:3 / 16:9 in portrait). */
+/** Outlined frame with the photo's shape (4:3 / 16:9 in portrait, or square). */
 @Composable
 private fun RatioGlyph(width: Dp, height: Dp, tint: Color) {
     Box(Modifier.size(width, height).border(2.dp, tint, RoundedCornerShape(3.dp)))

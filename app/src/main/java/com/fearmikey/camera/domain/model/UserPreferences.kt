@@ -202,7 +202,8 @@ enum class GridMode(val label: String) {
 enum class AspectRatio(val value: String) {
     RATIO_4_3("4:3"),
     RATIO_16_9("16:9"),
-    RATIO_FULL("Full")
+    RATIO_FULL("Full"),
+    RATIO_1_1("1:1")
 }
 
 enum class VideoResolution(val value: String) {
