@@ -1,6 +1,34 @@
-# Aspicio Camera
+<h1 align="center"><img src="docs/readme/header.svg" width="100%" alt="Aspicio Camera"></h1>
+
+<p align="center">
+  <a href="https://github.com/fearmikey/Aspicio-Camera/releases/latest"><img src="https://img.shields.io/github/v/release/fearmikey/Aspicio-Camera?style=flat-square&color=A8C7FA&labelColor=0B0D10&label=release" alt="Latest release"></a>
+  <a href="https://f-droid.org/packages/com.fearmikey.camera/"><img src="https://img.shields.io/f-droid/v/com.fearmikey.camera?style=flat-square&color=A8C7FA&labelColor=0B0D10" alt="F-Droid version"></a>
+  <img src="https://img.shields.io/badge/Android-12%2B-A8C7FA?style=flat-square&labelColor=0B0D10" alt="Android 12+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-F2A33A?style=flat-square&labelColor=0B0D10" alt="license GPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/network%20access-none-F2A33A?style=flat-square&labelColor=0B0D10" alt="network access none">
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#mode-dial">Mode dial</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#building">Building</a> ·
+  <a href="#support">Support</a>
+</p>
 
 A free and open-source Android camera app with computational photography that runs entirely on-device. No Google Play Services, no proprietary libraries, no analytics and no network access.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="160" alt="Photo"><br><sub>Photo</sub></td>
+    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="160" alt="Manual controls"><br><sub>Manual controls</sub></td>
+    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.jpg" width="160" alt="Panorama"><br><sub>Panorama</sub></td>
+    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.jpg" width="160" alt="Video"><br><sub>Video</sub></td>
+    <td align="center"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.jpg" width="160" alt="Slow motion"><br><sub>Slow motion</sub></td>
+  </tr>
+</table>
+
+<p align="center"><img src="docs/readme/divider.svg" width="100%" alt=""></p>
 
 ## Download
 
@@ -16,7 +44,26 @@ Aspicio Camera needs Android 12 (API 31) or higher.
   | `Camera-<version>-x86.apk` | 32-bit Intel/AMD devices and emulators. |
 
   The APKs are split by ABI because the native libraries (OpenCV, ONNX Runtime) would make a universal APK several times larger. If you're unsure which one your phone needs, an app such as [CPU Info](https://f-droid.org/packages/com.kgurgul.cpuinfo/) or `adb shell getprop ro.product.cpu.abi` shows it.
-- **F-Droid**: the app has been submitted to F-Droid ([inclusion request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/58968)) but isn't available there yet. Once it is, F-Droid installs the right APK for your phone automatically and keeps it updated. F-Droid will only carry the two ARM versions; for Intel/AMD devices, use the GitHub APKs. F-Droid will publish the same signed APKs as the GitHub releases, so you can switch between the two without reinstalling.
+- **F-Droid**: get it from [f-droid.org](https://f-droid.org/packages/com.fearmikey.camera/). F-Droid installs the right APK for your phone automatically and keeps it updated; new versions can arrive there later than on GitHub. F-Droid only carries the two ARM versions; for Intel/AMD devices, use the GitHub APKs. F-Droid publishes the same signed APKs as the GitHub releases, so you can switch between the two without reinstalling.
+
+<p align="center"><img src="docs/readme/divider.svg" width="100%" alt=""></p>
+
+## Mode dial
+
+| Turn to | When you want | What it does |
+|:---:|---|---|
+| **Photo** | The everyday shot | Pixel-binned ~12 MP or full resolution, with optional HDR |
+| **Night** | A dark room or street | 6–12 aligned frames in about 3 seconds, merged and brightened |
+| **Portrait** | A person, pet or thing in front of a soft background | Depth-graded blur, ƒ/1.4–ƒ/16 |
+| **Long exposure** | Silky water, light trails | About 2 s of frames averaged in linear light, handheld |
+| **Astro** | Star trails | 1–1000 manual exposures from a tripod |
+| **Panorama** | The whole view | Tap and sweep, up to a full 360° |
+| **Slow motion** | Fast action | 1/4x (120 fps) or 1/8x (240 fps) where the phone supports it |
+| **Time lapse** | Slow action | 15x speed, played at 30 fps |
+
+The full spec sheet for each mode is below.
+
+<p align="center"><img src="docs/readme/divider.svg" width="100%" alt=""></p>
 
 ## Features
 
@@ -59,6 +106,8 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Save folder**: photos and videos go to `DCIM/Camera`, `Pictures/Aspicio` or a folder name of your own in `DCIM` or `Pictures` (Settings > General; not on an SD card).
 - **What's new** notification: the first time the app opens after an update, one quiet notification (no sound, no popup, never a prompt over the camera) lists what changed; tapping it shows the notes in the app, also under Settings > About > What's new. Needs the optional notification permission on Android 13+ (asked in the setup or by Settings > Advanced > What's new notifications); without it nothing is shown. The notes ship inside the app, nothing is downloaded.
 
+<p align="center"><img src="docs/readme/divider.svg" width="100%" alt=""></p>
+
 ## Architecture
 
 Compose UI -> `CameraViewModel` (StateFlow) -> `HybridCaptureEngine`, which routes to:
@@ -68,6 +117,8 @@ Compose UI -> `CameraViewModel` (StateFlow) -> `HybridCaptureEngine`, which rout
 Native code (`app/src/main/cpp`) uses OpenCV from the official Maven Central AAR via prefab, and ONNX Runtime from its official Maven Central AAR (unpacked by the Gradle build, which has no prefab module for it). The models (`app/src/main/assets/models/`, see `NOTICE.txt` there): Portrait's segmentation is run by OpenCV's DNN module, its depth estimate, Zoom Enhance's upscaler and the palm timer's palm detector and hand landmark model by ONNX Runtime. `tools/zoom-enhance` rebuilds the upscaler's ONNX file from the official Real-ESRGAN weights, `tools/palm-detector` and `tools/hand-landmark` the palm timer's from MediaPipe's official TFLite files.
 
 `tools/portrait-harness` runs the Portrait pipeline on a desktop, on synthetic scenes and on your own test photos (see its README).
+
+<p align="center"><img src="docs/readme/divider.svg" width="100%" alt=""></p>
 
 ## Support
 
