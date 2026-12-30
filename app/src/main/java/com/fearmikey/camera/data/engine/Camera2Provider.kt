@@ -2513,10 +2513,12 @@ class Camera2Provider(
 
     /**
      * MediaRecorder writing [size] video at 30 fps (silent unless [withAudio]) into a new pending
-     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC and the encoder hardware
-     * handles [size] at [operatingFps] (frames the encoder takes per second), as HEVC at a lower
-     * rate (VideoEncodingPolicy). Audio zoom applies to recordings with sound.
+     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC or AV1 and the encoder
+     * hardware handles [size] at [operatingFps] (frames the encoder takes per second), as that at a
+     * lower rate (VideoEncodingPolicy). MediaRecorder's MP4 files don't take Opus: the sound
+     * is always AAC. Audio zoom applies to recordings with sound.
      */
+    @android.annotation.SuppressLint("InlinedApi") // AV1: VideoEncoders.supports is false before Android 14
     private fun prepareRecorder(
         kind: MediaKind,
         prefix: String,
@@ -2527,10 +2529,9 @@ class Camera2Provider(
         withAudio: Boolean = false,
         configure: MediaRecorder.() -> Unit = {},
     ): MediaRecorder {
-        val codec = VideoEncodingPolicy.codecFor(
-            currentPrefs.videoCodec,
-            currentPrefs.videoCodec == VideoCodec.HEVC && HevcEncoders.supports(size.width, size.height, operatingFps),
-        )
+        val codec = VideoEncodingPolicy.codecFor(currentPrefs.videoCodec) {
+            VideoEncoders.supports(it, size.width, size.height, operatingFps)
+        }
         Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
             if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
         val video = mediaSaver.openVideo(kind, prefix) ?: throw IllegalStateException("Unable to create video entry")
@@ -2546,7 +2547,11 @@ class Camera2Provider(
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setVideoEncoder(
-                if (codec.codec == VideoCodec.HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264
+                when (codec.codec) {
+                    VideoCodec.HEVC -> MediaRecorder.VideoEncoder.HEVC
+                    VideoCodec.AV1 -> MediaRecorder.VideoEncoder.AV1
+                    VideoCodec.H264 -> MediaRecorder.VideoEncoder.H264
+                }
             )
             if (withAudio) {
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
