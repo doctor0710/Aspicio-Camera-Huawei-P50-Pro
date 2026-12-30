@@ -24,6 +24,8 @@ All notable changes to this project will be documented in this file.
 - Slow motion: the viewfinder no longer freezes for several seconds after a recording is stopped (seen on a Pixel 10 Pro XL).
 - Video at 60 fps really records 60 fps on phones whose camera does that only with a 16:9 viewfinder, such as the Pixel 10 Pro XL. It recorded 30 there.
 - Video at 60 fps: the video encoder is now set up for 60 fps. It was set up for 30, so each frame got about half the data it should have. Files at 60 fps get larger. Phones whose camera can't take photos during a recording at that rate keep the old setup.
+- Frame rate: 60 fps can only be chosen where the camera offers it at the chosen resolution. Before, the app let you pick it and recorded at 30 without saying so. (#76)
+- Fairphone (Gen. 6) and 6+: 60 fps at 1080p on the main and front camera. The phone doesn't list it, so the app never asked for it. (#76)
 - Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
 
 ### Improved

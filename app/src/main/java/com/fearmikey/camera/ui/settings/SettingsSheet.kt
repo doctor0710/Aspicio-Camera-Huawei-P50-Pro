@@ -61,7 +61,9 @@ fun SettingsSheet(
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
-    onFullSettingsClick: () -> Unit
+    onFullSettingsClick: () -> Unit,
+    /** Video resolutions the open camera offers 60 fps at; null = unknown. */
+    fps60Resolutions: Set<VideoResolution>? = null,
 ) {
     // Always dark, like the rest of the camera screen (accent still follows Material You).
     ViewfinderTheme {
@@ -82,7 +84,7 @@ fun SettingsSheet(
             onResolutionChange, onSaveModeChange, onVideoResolutionChange, onVideoStabilizationChange,
             onVideoFrameRateChange, onHdrToggle, onRecordAudioToggle, onMicLevelChange,
             onGridModeChange, onLevelerToggle, onLocationTaggingToggle,
-            onFullSettingsClick
+            onFullSettingsClick, fps60Resolutions,
         )
     }
     }
@@ -109,6 +111,7 @@ fun SettingsSheetContent(
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
     onFullSettingsClick: () -> Unit,
+    fps60Resolutions: Set<VideoResolution>? = null,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     Column(
@@ -155,6 +158,7 @@ fun SettingsSheetContent(
                     onVideoResolutionChange = onVideoResolutionChange,
                     onVideoStabilizationChange = onVideoStabilizationChange,
                     onVideoFrameRateChange = onVideoFrameRateChange,
+                    fps60Resolutions = fps60Resolutions,
                 )
                 MoreSettings(
                     userPreferences = userPreferences,
@@ -199,6 +203,7 @@ fun SettingsSheetContent(
                 onVideoResolutionChange = onVideoResolutionChange,
                 onVideoStabilizationChange = onVideoStabilizationChange,
                 onVideoFrameRateChange = onVideoFrameRateChange,
+                fps60Resolutions = fps60Resolutions,
             )
             else -> PhotoSettings(
                 userPreferences = userPreferences,
@@ -358,6 +363,7 @@ fun VideoSettings(
     onVideoResolutionChange: (VideoResolution) -> Unit,
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
+    fps60Resolutions: Set<VideoResolution>? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
         if (modeCaps.effectiveLightMode != null) {
@@ -382,12 +388,18 @@ fun VideoSettings(
                     TextBadge(listOf(if (res == VideoResolution.RES_4K) "4K" else "FHD"), color = tint, contentColor = container)
                 }
             )
+            val offers60 = VideoStreamPolicy.offers60(fps60Resolutions, userPreferences.videoResolution)
+            val shownRate = VideoStreamPolicy.shownFrameRate(userPreferences.videoFrameRate, offers60)
             SettingRowWithIcons(
                 label = "Frame rate",
-                value = userPreferences.videoFrameRate.fps?.toString() ?: "Auto",
-                caption = if (userPreferences.videoFrameRate != VideoFrameRate.AUTO) "When the camera supports it" else null,
-                currentValue = userPreferences.videoFrameRate,
-                options = VideoFrameRate.entries,
+                value = shownRate.fps?.toString() ?: "Auto",
+                caption = when {
+                    offers60 -> null
+                    fps60Resolutions.isNullOrEmpty() -> "This camera doesn't offer 60 fps"
+                    else -> "This camera offers 60 fps only at ${fps60Resolutions.first().value}"
+                },
+                currentValue = shownRate,
+                options = VideoStreamPolicy.frameRates(offers60),
                 onOptionSelected = onVideoFrameRateChange,
                 optionDescription = { it.label },
                 iconProvider = { rate, tint, _ ->

@@ -1024,6 +1024,7 @@ fun CameraScreen(
                     onVideoResolutionChange = { viewModel.updateVideoResolution(it) },
                     onVideoStabilizationChange = { viewModel.updateVideoStabilization(it) },
                     onVideoFrameRateChange = { viewModel.updateVideoFrameRate(it) },
+                    fps60Resolutions = uiState.capabilities?.fps60Resolutions,
                     onHdrToggle = { viewModel.updateHdrPhoto(it) },
                     onRecordAudioToggle = { viewModel.updateRecordAudio(it) },
                     onMicLevelChange = { viewModel.updateMicLevel(it) },
