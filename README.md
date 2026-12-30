@@ -38,6 +38,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
 - **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong; Standard uses the app's own gyro stabilizer where the phone is suited to it), smooth zoom while recording, torch, 10-bit **HDR video** (HLG), H.265 (default, on phones with the hardware for it) or H.264 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
+- **Mic level**: record videos up to 10 dB louder or 15 dB quieter, with a limiter against distortion and a note while recording when the sound is too loud (not on lenses that record through Camera2).
 - **Macro focus** mode.
 - **Underwater** mode: restores the reds and greens water takes out (camera color control where the phone allows it, else photos are corrected after saving).
 - **Editable blur**: Portrait photos carry their depth map and the unblurred photo (Dynamic Depth), so the blur can be changed or removed later in Google Photos and other gallery apps that read depth photos. Left out with Underwater on where photos are corrected after saving.
