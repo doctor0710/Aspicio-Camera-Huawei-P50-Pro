@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Mic level: a slider below Record audio (Video settings > More, and Settings > Video) records videos up to 10 dB louder, for phones whose microphone is too quiet, or up to 15 dB quieter. At 0 dB, the default, the sound stays exactly as the microphone delivers it. A boost can't distort loud sounds: a limiter turns them down in time. It also applies to videos taken by holding the shutter, but not to extra lenses that are separate cameras, where the slider is off.
+- While recording, a small note below the time says when the sound is too loud: "Mic level too high" when the boost has to be held back all the time, or "Sound too loud for the mic" when the microphone itself can't take it (that one also without a boost).
+
 ### Fixed
 
 - Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
