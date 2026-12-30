@@ -75,6 +75,10 @@ data class ModeCapabilities(
      * motion and time lapse record silently at their own size and rate).
      */
     val showsVideoQualitySettings: Boolean,
+    /** The "Mic level" slider is shown: Video, with sound. */
+    val showsMicLevel: Boolean,
+    /** Mic level changes the recorded sound: only CameraX recordings, MediaRecorder has no access to it. */
+    val micLevelApplies: Boolean,
     val showsMacro: Boolean,
     val supportsTimer: Boolean,
     /** Holding the shutter records (QuickTake in Photo/Portrait, hold-to-record in Video). */
@@ -166,6 +170,8 @@ data class ModeCapabilities(
                 showsResolutionChip = mode == CameraMode.PHOTO && staticPipeline == CapturePipeline.PHOTO && rear,
                 showsPhotoOutputSettings = mode == CameraMode.PHOTO && rear,
                 showsVideoQualitySettings = mode == CameraMode.VIDEO,
+                showsMicLevel = mode == CameraMode.VIDEO && prefs.recordAudio,
+                micLevelApplies = mode == CameraMode.VIDEO && prefs.recordAudio && !camera2Recording,
                 showsMacro = rear && (mode == CameraMode.PHOTO || mode == CameraMode.PORTRAIT),
                 supportsTimer = !CameraModes.isVideo(mode) && mode != CameraMode.PANORAMA,
                 supportsQuickTake = mode == CameraMode.PHOTO || mode == CameraMode.PORTRAIT || mode == CameraMode.VIDEO,
