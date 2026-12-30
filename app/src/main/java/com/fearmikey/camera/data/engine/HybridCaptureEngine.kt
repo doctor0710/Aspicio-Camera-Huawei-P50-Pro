@@ -102,9 +102,17 @@ class HybridCaptureEngine(
         // Hidden lenses: no CameraX at all — close the preview, shoot through Camera2,
         // then restart the hidden preview (brief blink, Phase 3 v1).
         if (hiddenLensActive) {
+            // Same routing as the CameraX path below: Auto Night from sceneIsDark, and the
+            // underwater fallback (decided by Camera2 here, since CameraX is unbound).
+            val saved = withUnderwaterFallback(onSuccess)
+            if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) {
+                onError(Exception("Use the record button in video modes."))
+                return
+            }
             camera2Provider.stopHiddenPreview()
             camera2Provider.capturePhoto(
-                { uri -> onMain { restorePreview(); onSuccess(uri) } },
+                sceneIsDark,
+                { uri -> onMain { restorePreview(); saved(uri) } },
                 { error -> onMain { restorePreview(); onError(error) } },
             )
             return
@@ -373,7 +381,8 @@ class HybridCaptureEngine(
         camera2Provider.updateManualConfig(config)
     }
 
-    override fun underwaterInCamera(): Boolean = cameraXProvider.underwaterInCamera()
+    override fun underwaterInCamera(): Boolean =
+        if (hiddenLensActive) camera2Provider.underwaterInCamera() else cameraXProvider.underwaterInCamera()
 
     override fun getCapabilities(): CameraHardwareCapabilities? {
         // Hidden lenses have no CameraX: Camera2 is the only source.

@@ -36,7 +36,9 @@ KEYSTORE=${2:-${KEYSTORE:-}}
 [[ -n "$KEYSTORE" ]] || { echo "No keystore: pass it as the 2nd argument or set KEYSTORE in $CONFIG" >&2; exit 1; }
 KEYSTORE=$(realpath "$KEYSTORE")
 ALIAS=${3:-${KEY_ALIAS:-}}
-ABIS=(armeabi-v7a arm64-v8a x86 x86_64)
+# Default: all four ABIs. Set CAMERA_RELEASE_ABIS="armeabi-v7a arm64-v8a" for ARM-only
+# releases (e.g. the Huawei P50 Pro fork, which needs no x86 builds).
+read -ra ABIS <<< "${CAMERA_RELEASE_ABIS:-armeabi-v7a arm64-v8a x86 x86_64}"
 
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 OUT=$(realpath -m "${CAMERA_RELEASE_OUT:-$REPO/dist/$TAG}")

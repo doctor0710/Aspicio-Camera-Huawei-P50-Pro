@@ -204,7 +204,8 @@ class ModeCapabilitiesTest {
         assertEquals(CapturePipeline.VIDEO, camera2.pipeline)
         assertFalse(camera2.supportsVideoSnapshot)
         assertFalse(camera2.supportsZoomWhileRecording)
-        // Camera2 Video honors manual exposure/focus/WB (clamped to the frame rate).
+        // Camera2 Video honors manual exposure/focus/WB (applyManualRecording clamps only to the
+        // sensor ranges, so a shutter longer than one frame is allowed).
         assertTrue(camera2.supportsManualControls)
         assertTrue(camera2.offersAdjustments)
         assertTrue(camera2.showsVideoQualitySettings)

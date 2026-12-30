@@ -273,6 +273,11 @@ class Camera2Provider(
         } catch (_: Exception) {
         }
         captureSession = null
+        // The hidden preview's surface/camera belong to this device: drop them here so a
+        // later setZoom/updateManualConfig can't re-send a request on a closed camera.
+        hiddenPreviewSurface?.release()
+        hiddenPreviewSurface = null
+        hiddenPreviewCamera = null
         cameraDevice?.close()
         cameraDevice = null
     }
@@ -340,9 +345,6 @@ class Camera2Provider(
                 return@post
             }
             closeCamera()
-            hiddenPreviewSurface?.release()
-            hiddenPreviewSurface = null
-            hiddenPreviewCamera = null
             openCamera(id, { camera ->
                 if (token != hiddenPreviewToken || camera.id != id) { camera.close(); return@openCamera }
                 try {
@@ -453,9 +455,13 @@ class Camera2Provider(
      * Standalone entry point (HybridCaptureEngine calls [capture] with the pipeline it routed,
      * including Auto Night). Routes with [ModeCapabilities.pipelineFor] like the router does.
      */
-    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =
+        capturePhoto(sceneIsDark = false, onSuccess, onError)
+
+    /** Same as [capturePhoto] but with the router's [sceneIsDark], so Auto Night fires on hidden lenses too. */
+    fun capturePhoto(sceneIsDark: Boolean, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
         val pipeline = ModeCapabilities.pipelineFor(
-            currentMode, isFrontCamera, currentPrefs,
+            currentMode, isFrontCamera, currentPrefs, sceneIsDark,
             manualExposure = isProMode && currentProConfig.hasManualExposure,
         )
         capture(if (pipeline.usesCamera2) pipeline else CapturePipeline.RAW_STILL, onSuccess, onError)

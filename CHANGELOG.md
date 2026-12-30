@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.7.1] - 2026-12-30
 
 ### Added
 
@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Microphone (Settings > Video): videos can be recorded with an external mic, on every lens. Automatic, the default, uses a USB or wired mic while one is plugged in. A Bluetooth mic or headset is used when you choose Bluetooth; it takes about a second to connect as a recording starts, and the phone's mic fills in until then. Phone always uses the phone's own microphones.
 - While recording, a small note below the time says when the sound is too loud: "Mic level too high" when the boost has to be held back all the time, or "Sound too loud for the mic" when the microphone itself can't take it (that one also without a boost).
 - Save to (Settings > General, while an SD card is in the phone): keep new photos and videos on the SD card, in the same folders as on the phone, Astro's too. If the card is missing, read-only, nearly full (under 100 MB free) or fails, new files go to the phone and a message says so. A video stops, and is saved, before the card is full; on a FAT32 card also just before 4 GB, the most such a card takes in one file. A video is lost if the card is taken out while it records.
+- Hidden lenses (Huawei P50 Pro): the ultrawide, telephoto and monochrome sensors that `CameraManager.getCameraIdList()` does not list are probed by numeric id and run Camera2-only — preview, photos and video, with the same zoom and manual controls as listed lenses. Switching back to the main camera releases the hidden preview first, so the viewfinder no longer freezes.
 
 ### Changed
 
@@ -27,11 +28,13 @@ All notable changes to this project will be documented in this file.
 - Frame rate: 60 fps can only be chosen where the camera offers it at the chosen resolution. Before, the app let you pick it and recorded at 30 without saying so. (#76)
 - Fairphone (Gen. 6) and 6+: 60 fps at 1080p on the main and front camera. The phone doesn't list it, so the app never asked for it. (#76)
 - Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
+- Hidden lenses: Auto Night and underwater correction now apply on hidden lenses, like on the main camera, instead of plain photos.
 
 ### Improved
 
 - Photos always use the lens's optical stabilization where it has one, and never electronic stabilization, which is meant for video. Until now plain, Portrait, HDR and RAW photos left the choice to the phone. Video stabilization is unchanged.
 - Notifications, calls and alarms no longer make a sound or vibrate while you record a video or take a photo, so they can't end up in the video or shake the shot. They still arrive, and everything is back to normal right after. Astro and Time lapse, which can run for hours, only stop the vibration, so an alarm still rings.
+- Manual controls: the shutter range is now the sensor's full range (no 1 s cap). The viewfinder shows the real shutter up to 1 s in Photo modes (past that, it shows the brightness as gain) and at any speed in Video modes; recordings apply the set shutter too, even past one frame, so a long shutter makes the clip choppy rather than dark.
 
 ## [1.7.0] - 2026-12-29
 
