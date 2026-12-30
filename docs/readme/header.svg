@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" role="img" aria-label="Aspicio Camera: computational photography that never leaves your phone">
+<title>Aspicio Camera: computational photography that never leaves your phone</title>
+<defs>
+<clipPath id="card">
+<rect width="1200" height="340" rx="20"/>
+</clipPath>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#0B0D10" stop-opacity="1"/>
+<stop offset="0.6" stop-color="#1E130E" stop-opacity="1"/>
+<stop offset="1" stop-color="#3A1E10" stop-opacity="1"/>
+</linearGradient>
+<linearGradient id="fade" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#0B0D10" stop-opacity="1"/>
+<stop offset="0.45" stop-color="#0B0D10" stop-opacity="0.75"/>
+<stop offset="1" stop-color="#0B0D10" stop-opacity="0"/>
+</linearGradient>
+</defs>
+<style>.iris{transform-origin:985px 170px;animation:i 9s ease-in-out infinite alternate}@keyframes i{to{transform:rotate(60deg)}}.af{animation:f 3s ease-in-out infinite}@keyframes f{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<g clip-path="url(#card)">
+<rect x="0" y="0" width="1200" height="340" rx="0" fill="url(#bg)" />
+<circle cx="663.5" cy="221.9" r="40" fill="#D9662B" opacity="0.09"/>
+<circle cx="445.3" cy="173.8" r="28" fill="#F2A33A" opacity="0.20"/>
+<circle cx="600.9" cy="170.3" r="27" fill="#F2A33A" opacity="0.20"/>
+<circle cx="631.5" cy="284.0" r="11" fill="#F2A33A" opacity="0.21"/>
+<circle cx="1046.3" cy="74.2" r="29" fill="#FFC46B" opacity="0.11"/>
+<circle cx="496.8" cy="189.6" r="34" fill="#FFC46B" opacity="0.15"/>
+<circle cx="620.4" cy="98.4" r="45" fill="#D9662B" opacity="0.21"/>
+<circle cx="1129.8" cy="180.3" r="29" fill="#F2A33A" opacity="0.21"/>
+<circle cx="580.2" cy="138.6" r="28" fill="#7A3B1D" opacity="0.14"/>
+<circle cx="609.6" cy="92.7" r="12" fill="#D9662B" opacity="0.07"/>
+<circle cx="912.3" cy="98.5" r="44" fill="#A8C7FA" opacity="0.18"/>
+<circle cx="541.7" cy="208.7" r="14" fill="#FFC46B" opacity="0.13"/>
+<circle cx="919.0" cy="143.5" r="21" fill="#D9662B" opacity="0.12"/>
+<circle cx="676.9" cy="176.4" r="30" fill="#7A3B1D" opacity="0.08"/>
+<circle cx="975.3" cy="97.7" r="47" fill="#F2A33A" opacity="0.17"/>
+<circle cx="524.1" cy="281.7" r="28" fill="#D9662B" opacity="0.14"/>
+<circle cx="705.0" cy="43.1" r="28" fill="#F2A33A" opacity="0.19"/>
+<circle cx="444.0" cy="100.9" r="19" fill="#FFC46B" opacity="0.20"/>
+<circle cx="1093.3" cy="263.5" r="14" fill="#A8C7FA" opacity="0.11"/>
+<circle cx="1118.4" cy="101.8" r="26" fill="#D9662B" opacity="0.13"/>
+<circle cx="685.1" cy="22.6" r="12" fill="#D9662B" opacity="0.14"/>
+<circle cx="1033.5" cy="121.6" r="28" fill="#FFC46B" opacity="0.16"/>
+<circle cx="1185.9" cy="138.7" r="23" fill="#A8C7FA" opacity="0.08"/>
+<circle cx="472.6" cy="67.2" r="19" fill="#F2A33A" opacity="0.17"/>
+<circle cx="807.8" cy="89.7" r="12" fill="#7A3B1D" opacity="0.08"/>
+<circle cx="655.5" cy="299.1" r="22" fill="#7A3B1D" opacity="0.15"/>
+<circle cx="767.9" cy="157.7" r="24" fill="#D9662B" opacity="0.14"/>
+<circle cx="928.5" cy="139.8" r="23" fill="#D9662B" opacity="0.15"/>
+<circle cx="458.3" cy="90.9" r="43" fill="#F2A33A" opacity="0.10"/>
+<circle cx="751.2" cy="93.3" r="30" fill="#D9662B" opacity="0.07"/>
+<circle cx="865.3" cy="297.4" r="35" fill="#FFC46B" opacity="0.23"/>
+<circle cx="810.6" cy="46.0" r="23" fill="#F2A33A" opacity="0.23"/>
+<circle cx="1122.8" cy="278.9" r="31" fill="#7A3B1D" opacity="0.11"/>
+<circle cx="1045.6" cy="199.9" r="36" fill="#A8C7FA" opacity="0.16"/>
+<rect x="0" y="0" width="1200" height="340" rx="0" fill="url(#fade)" />
+<line x1="400.0" y1="0.0" x2="400.0" y2="340.0" stroke="#fff" stroke-width="1" opacity=".12"/>
+<line x1="800.0" y1="0.0" x2="800.0" y2="340.0" stroke="#fff" stroke-width="1" opacity=".12"/>
+<line x1="0.0" y1="113.0" x2="1200.0" y2="113.0" stroke="#fff" stroke-width="1" opacity=".12"/>
+<line x1="0.0" y1="226.0" x2="1200.0" y2="226.0" stroke="#fff" stroke-width="1" opacity=".12"/>
+<path d="M28,62 V28 H62" stroke="#fff" stroke-width="3" fill="none" opacity=".85"/>
+<path d="M1172,62 V28 H1138" stroke="#fff" stroke-width="3" fill="none" opacity=".85"/>
+<path d="M28,278 V312 H62" stroke="#fff" stroke-width="3" fill="none" opacity=".85"/>
+<path d="M1172,278 V312 H1138" stroke="#fff" stroke-width="3" fill="none" opacity=".85"/>
+<text x="70" y="74" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="700" fill="#A8C7FA" text-anchor="start" letter-spacing="2" >RAW</text>
+<text x="122" y="74" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="600" fill="#E3E3E3" text-anchor="start" letter-spacing="1" >ƒ/1.4</text>
+<text x="186" y="74" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="600" fill="#E3E3E3" text-anchor="start" letter-spacing="1" >1/8 s</text>
+<text x="248" y="74" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="15" font-weight="600" fill="#E3E3E3" text-anchor="start" letter-spacing="1" >0 EV</text>
+<text x="68" y="158" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="62" font-weight="700" fill="#fff" text-anchor="start" letter-spacing="-1" >Aspicio Camera</text>
+<text x="70" y="198" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="23" font-weight="400" fill="#D3E3FD" text-anchor="start" letter-spacing="0" >Computational photography that never leaves your phone</text>
+<text x="108.0" y="276" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="500" fill="#E3E3E3" text-anchor="middle" letter-spacing="0" >Night</text>
+<rect x="152" y="252" width="82" height="36" rx="18" fill="#A8C7FA" />
+<text x="193.0" y="276" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="700" fill="#062E6F" text-anchor="middle" letter-spacing="0" >Photo</text>
+<text x="289.0" y="276" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="500" fill="#E3E3E3" text-anchor="middle" letter-spacing="0" >Portrait</text>
+<text x="381.0" y="276" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="500" fill="#E3E3E3" text-anchor="middle" letter-spacing="0" >Astro</text>
+<text x="483.0" y="276" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="500" fill="#E3E3E3" text-anchor="middle" letter-spacing="0" >Panorama</text>
+<text x="615.0" y="276" font-family="'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans',sans-serif" font-size="17" font-weight="500" fill="#E3E3E3" text-anchor="middle" letter-spacing="0" >Slow motion</text>
+<circle cx="985.0" cy="170.0" r="116" fill="#0B0D10" stroke="#fff" stroke-width="5"/>
+<circle cx="985.0" cy="170.0" r="98" fill="#14233F" stroke="#A8C7FA" stroke-width="2"/>
+<g class="iris">
+<line x1="1029.0" y1="170.0" x2="988.4" y2="266.9" stroke="#A8C7FA" stroke-width="3" />
+<line x1="1029.0" y1="170.0" x2="1007.0" y2="208.1" stroke="#A8C7FA" stroke-width="3" />
+<line x1="1007.0" y1="208.1" x2="902.7" y2="221.4" stroke="#A8C7FA" stroke-width="3" />
+<line x1="1007.0" y1="208.1" x2="963.0" y2="208.1" stroke="#A8C7FA" stroke-width="3" />
+<line x1="963.0" y1="208.1" x2="899.4" y2="124.5" stroke="#A8C7FA" stroke-width="3" />
+<line x1="963.0" y1="208.1" x2="941.0" y2="170.0" stroke="#A8C7FA" stroke-width="3" />
+<line x1="941.0" y1="170.0" x2="981.6" y2="73.1" stroke="#A8C7FA" stroke-width="3" />
+<line x1="941.0" y1="170.0" x2="963.0" y2="131.9" stroke="#A8C7FA" stroke-width="3" />
+<line x1="963.0" y1="131.9" x2="1067.3" y2="118.6" stroke="#A8C7FA" stroke-width="3" />
+<line x1="963.0" y1="131.9" x2="1007.0" y2="131.9" stroke="#A8C7FA" stroke-width="3" />
+<line x1="1007.0" y1="131.9" x2="1070.6" y2="215.5" stroke="#A8C7FA" stroke-width="3" />
+<line x1="1007.0" y1="131.9" x2="1029.0" y2="170.0" stroke="#A8C7FA" stroke-width="3" />
+</g>
+<circle cx="951.0" cy="130.0" r="11" fill="#fff" opacity=".75"/>
+<path d="M973,138 h-20 v20 M997,138 h20 v20 M973,202 h-20 v-20 M997,202 h20 v-20" stroke="#FFC46B" stroke-width="3" fill="none" class="af"/>
+</g>
+</svg>

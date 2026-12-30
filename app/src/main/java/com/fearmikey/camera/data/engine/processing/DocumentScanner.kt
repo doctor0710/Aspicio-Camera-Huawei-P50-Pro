@@ -2,6 +2,7 @@ package com.fearmikey.camera.data.engine.processing
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.fearmikey.camera.domain.model.DetectedDocument
 import com.fearmikey.camera.domain.model.DocumentQuad
 import com.fearmikey.camera.domain.model.ScanFilter
 
@@ -13,9 +14,9 @@ import com.fearmikey.camera.domain.model.ScanFilter
 object DocumentScanner {
     private const val TAG = "DocumentScanner"
 
-    /** Outline of the document in [bitmap] (DocumentQuad layout), or null if there is none. */
-    fun detect(bitmap: Bitmap): FloatArray? = try {
-        withArgb(bitmap) { NativeVisionBridge.nativeDetectDocument(it) }
+    /** Outline of the document in [bitmap], or null if there is none. */
+    fun detect(bitmap: Bitmap): DetectedDocument? = try {
+        DetectedDocument.fromNative(withArgb(bitmap) { NativeVisionBridge.nativeDetectDocument(it) })
     } catch (e: Throwable) {
         Log.w(TAG, "Detection failed", e)
         null
