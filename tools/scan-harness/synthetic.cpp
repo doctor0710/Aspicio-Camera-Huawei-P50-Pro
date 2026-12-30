@@ -4,7 +4,9 @@
 //   - the outline is missed or a corner is off by more than 2% of the frame,
 //   - the flattened page isn't upright and rectangular (its corners not where the page is),
 //   - the Auto look leaves the paper uneven or gray, or the ink washed out,
-//   - Black & white leaves gray paper or gray ink.
+//   - Black & white leaves gray paper or gray ink,
+//   - a hard shadow, a turned page or a small one breaks the outline, or something that is no
+//     page (a bare table, a keyboard, tiles) gives one the app would trust.
 // Writes <out>_<scene>_{photo,auto,bw}.ppm to look at (run.sh turns them into PNGs).
 //
 // Usage: scan_synthetic <out prefix>
@@ -90,6 +92,40 @@ cv::Mat photograph(const cv::Mat& page, const Scene& s, cv::Size size, cv::RNG& 
     f += noise;
     f.convertTo(photo, CV_8UC3, 255.0);
     return photo;
+}
+
+/** Darkens everything on one side of a straight line through ([x], [y]) at [angle] degrees. */
+void hardShadow(cv::Mat& rgb, double x, double y, double angle, double darkness) {
+    const double nx = std::cos(angle * CV_PI / 180), ny = std::sin(angle * CV_PI / 180);
+    for (int r = 0; r < rgb.rows; ++r) {
+        auto* p = rgb.ptr<cv::Vec3b>(r);
+        for (int c = 0; c < rgb.cols; ++c) {
+            if ((c - x * rgb.cols) * nx + (r - y * rgb.rows) * ny > 0) p[c] *= darkness;
+        }
+    }
+}
+
+/** An A4 page of height [size] (share of the frame) turned by [angle] degrees around the middle; first corner nearest the top left. */
+std::array<cv::Point2f, 4> turned(double angle, double size, cv::Size frame) {
+    const double h = size * frame.height / 2, w = h * 0.707, a = angle * CV_PI / 180;
+    std::array<cv::Point2f, 4> q;
+    const double at[4][2] = {{-w, -h}, {w, -h}, {w, h}, {-w, h}};
+    for (int i = 0; i < 4; ++i) {
+        q[i] = {static_cast<float>(0.5 + (at[i][0] * std::cos(a) - at[i][1] * std::sin(a)) / frame.width),
+                static_cast<float>(0.5 + (at[i][0] * std::sin(a) + at[i][1] * std::cos(a)) / frame.height)};
+    }
+    return q;
+}
+
+/** Largest corner error, whichever corner the outline starts at. */
+double cornerError(const std::array<cv::Point2f, 4>& a, const std::array<cv::Point2f, 4>& b) {
+    double best = 1e9;
+    for (int k = 0; k < 4; ++k) {
+        double worst = 0;
+        for (int i = 0; i < 4; ++i) worst = std::max(worst, static_cast<double>(cv::norm(a[(i + k) % 4] - b[i])));
+        best = std::min(best, worst);
+    }
+    return best;
 }
 
 /** Binary PPM of an RGB image (OpenCV's imgcodecs isn't needed this way). */
@@ -186,6 +222,49 @@ int main(int argc, char** argv) {
         writePpm(out + "_" + s.name + "_auto.ppm", save);
         cv::cvtColor(bw, save, cv::COLOR_RGBA2RGB);
         writePpm(out + "_" + s.name + "_bw.ppm", save);
+    }
+
+    // Outline only: shadows with a hard edge across the page, turned and small pages. The outline
+    // must be right and certain (an uncertain one opens the corner editor).
+    std::printf("hard shadows, turned and small pages\n");
+    struct Hard { std::string name; double angle, size, shadowAngle; };
+    std::vector<Hard> hard;
+    for (int a = -40; a <= 40; a += 10) hard.push_back({"turned " + std::to_string(a), double(a), 0.7, NAN});
+    for (int a = 0; a < 360; a += 30) hard.push_back({"shadow " + std::to_string(a), 4, 0.8, double(a)});
+    for (int a = 15; a < 360; a += 60) hard.push_back({"turned 25, shadow " + std::to_string(a), 25, 0.7, double(a)});
+    for (int a = -20; a <= 20; a += 20) hard.push_back({"small, turned " + std::to_string(a), double(a), 0.36, NAN});
+    unsigned seed = 20;
+    for (const Hard& h : hard) {
+        cv::RNG rng(seed++);
+        const Scene s{"", turned(h.angle, h.size, size), 0.0, 0};
+        cv::Mat photo = photograph(makePage(rng), s, size, rng), rgba;
+        if (!std::isnan(h.shadowAngle)) hardShadow(photo, 0.52, 0.47, h.shadowAngle, 0.42);
+        cv::cvtColor(photo, rgba, cv::COLOR_RGB2RGBA);
+        std::array<cv::Point2f, 4> found{};
+        bool certain = false;
+        const bool any = scan::detectDocument(rgba, found, &certain);
+        const double error = any ? cornerError(found, s.corners) : 1.0;
+        check(any && certain && error < 0.01, h.name.c_str(), error, failures);
+    }
+
+    // No pages: nothing at all, or at least nothing certain.
+    std::printf("not a page\n");
+    {
+        cv::Mat keyboard(size, CV_8UC3, cv::Scalar(150, 150, 155)), rgba;
+        cv::rectangle(keyboard, {250, 450}, {1350, 850}, cv::Scalar(35, 35, 38), cv::FILLED);
+        for (int r = 0; r < 5; ++r) for (int c = 0; c < 13; ++c) {
+            cv::rectangle(keyboard, {275 + c * 82, 475 + r * 73}, {342 + c * 82, 535 + r * 73}, cv::Scalar(70, 70, 75), cv::FILLED);
+        }
+        cv::cvtColor(keyboard, rgba, cv::COLOR_RGB2RGBA);
+        std::array<cv::Point2f, 4> found{};
+        check(!scan::detectDocument(rgba, found), "no outline on a keyboard", 0, failures);
+
+        cv::Mat tiles(size, CV_8UC3, cv::Scalar(190, 185, 175));
+        for (int x = 130; x < size.width; x += 420) cv::rectangle(tiles, {x, 0}, {x + 9, size.height}, cv::Scalar(110, 110, 110), cv::FILLED);
+        for (int y = 90; y < size.height; y += 420) cv::rectangle(tiles, {0, y}, {size.width, y + 9}, cv::Scalar(110, 110, 110), cv::FILLED);
+        cv::cvtColor(tiles, rgba, cv::COLOR_RGB2RGBA);
+        bool certain = false;
+        check(!scan::detectDocument(rgba, found, &certain) || !certain, "no certain outline on tiles", 0, failures);
     }
 
     // Nothing to find: a bare table must not produce an outline.

@@ -26,6 +26,9 @@ class UserPreferencesRepository(private val context: Context) {
         val LOCATION_TAGGING = booleanPreferencesKey("location_tagging")
         /** [SaveFolder.relativePath]. */
         val SAVE_FOLDER = stringPreferencesKey("save_folder")
+        val SAVE_STORAGE = stringPreferencesKey("save_storage")
+        /** Likewise for a kind with a folder of its own; absent = same as [SAVE_FOLDER]. */
+        fun saveFolderOf(kind: MediaKind) = stringPreferencesKey("save_folder_${kind.key}")
         /** Legacy boolean, only read to migrate to [VOLUME_KEY_ACTION]. */
         val VOLUME_KEY_SHUTTER = booleanPreferencesKey("volume_key_shutter")
         val TIMER = stringPreferencesKey("timer")
@@ -53,6 +56,7 @@ class UserPreferencesRepository(private val context: Context) {
         val OPTIMIZE_FPS = booleanPreferencesKey("optimize_fps")
         val AUDIO_ZOOM = booleanPreferencesKey("audio_zoom")
         val RECORD_AUDIO = booleanPreferencesKey("record_audio")
+        val MIC_LEVEL_DB = intPreferencesKey("mic_level_db")
         val VOLUME_KEY_ACTION = stringPreferencesKey("volume_key_action")
         val SCAN_QR_CODES = booleanPreferencesKey("scan_qr_codes")
         val DOUBLE_TAP_SWITCH = booleanPreferencesKey("double_tap_switch")
@@ -114,7 +118,7 @@ class UserPreferencesRepository(private val context: Context) {
                 videoResolution = enumOr(preferences[PreferencesKeys.VIDEO_RESOLUTION], VideoResolution.RES_1080P),
                 showLeveler = preferences[PreferencesKeys.SHOW_LEVELER] ?: true,
                 locationTagging = preferences[PreferencesKeys.LOCATION_TAGGING] ?: false,
-                saveFolder = SaveFolder.fromStored(preferences[PreferencesKeys.SAVE_FOLDER]),
+                saveFolders = saveFoldersFrom(preferences),
                 timer = enumOr(preferences[PreferencesKeys.TIMER], TimerMode.OFF),
                 // Never set (or unreadable): Auto Night, the default.
                 lightMode = preferences[PreferencesKeys.LIGHT_MODE].let { stored ->
@@ -150,6 +154,7 @@ class UserPreferencesRepository(private val context: Context) {
                 optimizeFps = preferences[PreferencesKeys.OPTIMIZE_FPS] ?: false,
                 audioZoom = preferences[PreferencesKeys.AUDIO_ZOOM] ?: false,
                 recordAudio = preferences[PreferencesKeys.RECORD_AUDIO] ?: true,
+                micLevelDb = MicLevel.clamp(preferences[PreferencesKeys.MIC_LEVEL_DB] ?: MicLevel.DEFAULT_DB),
                 // Migrates the old boolean: an explicit "off" maps to normal volume behavior.
                 volumeKeyAction = enumOr(
                     preferences[PreferencesKeys.VOLUME_KEY_ACTION],
@@ -288,12 +293,24 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateSaveFolder(folder: SaveFolder) = put(PreferencesKeys.SAVE_FOLDER, folder.relativePath)
 
-    /** The stored folder alone, for a save that starts before the first [userPreferencesFlow] value. */
-    suspend fun saveFolder(): SaveFolder = SaveFolder.fromStored(
+    suspend fun updateSaveStorage(storage: SaveStorage) = put(PreferencesKeys.SAVE_STORAGE, storage.name)
+
+    /** Gives [kind] its own [folder], or none (null): it then follows the main folder again. */
+    suspend fun updateSaveFolder(kind: MediaKind, folder: SaveFolder?) {
+        val key = PreferencesKeys.saveFolderOf(kind)
+        context.dataStore.edit { if (folder != null) it[key] = folder.relativePath else it.remove(key) }
+    }
+
+    /** The stored folders alone, for a save that starts before the first [userPreferencesFlow] value. */
+    suspend fun saveFolders(): SaveFolders = saveFoldersFrom(
         context.dataStore.data
             .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-            .first()[PreferencesKeys.SAVE_FOLDER]
+            .first()
     )
+
+    private fun saveFoldersFrom(preferences: Preferences) = SaveFolders.fromStored(
+        preferences[PreferencesKeys.SAVE_FOLDER], preferences[PreferencesKeys.SAVE_STORAGE],
+    ) { preferences[PreferencesKeys.saveFolderOf(it)] }
 
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
     suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)
@@ -304,6 +321,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateOptimizeFps(enabled: Boolean) = put(PreferencesKeys.OPTIMIZE_FPS, enabled)
     suspend fun updateAudioZoom(enabled: Boolean) = put(PreferencesKeys.AUDIO_ZOOM, enabled)
     suspend fun updateRecordAudio(enabled: Boolean) = put(PreferencesKeys.RECORD_AUDIO, enabled)
+    suspend fun updateMicLevel(db: Int) = put(PreferencesKeys.MIC_LEVEL_DB, MicLevel.clamp(db))
     suspend fun updateVolumeKeyAction(action: VolumeKeyAction) = put(PreferencesKeys.VOLUME_KEY_ACTION, action.name)
     suspend fun updateScanQrCodes(enabled: Boolean) = put(PreferencesKeys.SCAN_QR_CODES, enabled)
     suspend fun updateDoubleTapSwitch(enabled: Boolean) = put(PreferencesKeys.DOUBLE_TAP_SWITCH, enabled)

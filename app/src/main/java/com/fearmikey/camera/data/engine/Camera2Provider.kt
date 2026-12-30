@@ -59,6 +59,7 @@ import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.LensVideo
 import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
+import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightBurstGate
 import com.fearmikey.camera.domain.model.NightExposure
@@ -78,6 +79,7 @@ import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.VideoSizeLimitException
 import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.YuvRange
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -229,6 +231,7 @@ class Camera2Provider(
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     cameraDevice = camera
+                    CaptureSilencer.mute(camera, vibrationOnly = currentMode == CameraMode.TIME_LAPSE)
                     onOpened(camera)
                 }
 
@@ -859,9 +862,11 @@ class Camera2Provider(
      * light with a highlight roll-off. Long exposure: back-to-back frames at base ISO, averaged
      * in linear light for motion blur, with light-trail recovery.
      */
-    private enum class StackKind(val label: String, val prefix: String, val fallbackFrames: Int, val type: PhotoType? = null) {
-        NIGHT("Night", "NIGHT", NightExposure.FRAMES_MIN, PhotoType.NIGHT),
-        LONG_EXPOSURE("Long exposure", "LONG", LONG_EXPOSURE_FRAMES_MIN),
+    private enum class StackKind(
+        val label: String, val media: MediaKind, val prefix: String, val fallbackFrames: Int, val type: PhotoType? = null,
+    ) {
+        NIGHT("Night", MediaKind.NIGHT, "NIGHT", NightExposure.FRAMES_MIN, PhotoType.NIGHT),
+        LONG_EXPOSURE("Long exposure", MediaKind.LONG_EXPOSURE, "LONG", LONG_EXPOSURE_FRAMES_MIN),
     }
 
     /**
@@ -1196,7 +1201,7 @@ class Camera2Provider(
                 Log.i(TAG, "${kind.label}: finished in ${android.os.SystemClock.elapsedRealtime() - mergedMs} ms, burst sent ${mergedMs - burstStartMs} ms before it")
                 reportProgress(PROGRESS_MERGED)
                 val exif = shotExif.ifEmpty { plannedExif }
-                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = exif, type = kind.type)
+                val uri = mediaSaver.saveJpeg(result, kind.media, kind.prefix, location, exif = exif, type = kind.type)
                 result.recycle()
                 if (uri != null) {
                     reportProgress(1f)
@@ -2049,7 +2054,7 @@ class Camera2Provider(
             try {
                 val uri = if (HdrBracket.preferSpare(got.size, spare?.first, HDR_EV_STOPS.size)) {
                     Log.w(TAG, "HDR: no memory to merge; saving one frame as the camera made it")
-                    mediaSaver.saveCameraJpeg(java.nio.ByteBuffer.wrap(spare!!.second), "HDR", location, rotation)
+                    mediaSaver.saveCameraJpeg(java.nio.ByteBuffer.wrap(spare!!.second), MediaKind.PHOTO, "HDR", location, rotation)
                 } else try {
                     val fused = when (HdrBracket.mergeFor(got.size)) {
                         HdrBracket.Merge.FUSE -> fuseWithFallback(got)
@@ -2058,13 +2063,13 @@ class Camera2Provider(
                     }
                     reportProgress(PROGRESS_MERGED)
                     val upright = finishBitmap(rotate(fused, rotation), chars)
-                    mediaSaver.saveJpeg(upright, "HDR", location).also { upright.recycle() }
+                    mediaSaver.saveJpeg(upright, MediaKind.PHOTO, "HDR", location).also { upright.recycle() }
                 } catch (e: OutOfMemoryError) {
                     // The normal exposure needs no more memory: it is turned by its EXIF tag.
                     Log.e(TAG, "HDR: out of memory; saving the normal exposure only", e)
                     val keep = got[HdrBracket.fallbackFrameIndex(got.size)]
                     got.forEach { if (it !== keep) it.recycle() }
-                    mediaSaver.saveJpeg(keep, "HDR", location, rotationDegrees = rotation)
+                    mediaSaver.saveJpeg(keep, MediaKind.PHOTO, "HDR", location, rotationDegrees = rotation)
                 }
                 if (uri != null) {
                     reportProgress(1f)
@@ -2377,32 +2382,19 @@ class Camera2Provider(
             Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, Matrix().apply { postScale(-1f, 1f) }, true)
                 .also { if (it !== upright) upright.recycle() }
         } else upright
-        return mediaSaver.saveJpeg(finished, "IMG", location).also { finished.recycle() }
+        return mediaSaver.saveJpeg(finished, MediaKind.PHOTO, "IMG", location).also { finished.recycle() }
     }
 
-    private fun saveJpegBytes(bytes: ByteArray): Uri? {
-        val resolver = context.contentResolver
-        val values = mediaSaver.newPhotoValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        return try {
-            resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw IllegalStateException("No stream")
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            uri
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            null
+    private fun saveJpegBytes(bytes: ByteArray): Uri? =
+        mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues("IMG")) { uri ->
+            mediaSaver.output(uri) { it.write(bytes) }
         }
-    }
 
     private fun saveDng(chars: CameraCharacteristics, image: Image, result: TotalCaptureResult, rotation: Int, location: Location?) {
-        val resolver = context.contentResolver
         val values = mediaSaver.newPhotoValues("RAW").apply {
             put(MediaStore.MediaColumns.MIME_TYPE, "image/x-adobe-dng")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
         try {
-            if (uri == null) return
             DngCreator(chars, result).use { dng ->
                 dng.setOrientation(
                     when (rotation) {
@@ -2413,12 +2405,10 @@ class Camera2Provider(
                     }
                 )
                 location?.let { dng.setLocation(it) }
-                resolver.openOutputStream(uri, "wt")?.use { dng.writeImage(it, image) }
+                mediaSaver.saveImage(MediaKind.PHOTO, values) { uri -> mediaSaver.output(uri) { dng.writeImage(it, image) } }
             }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save DNG", e)
-            uri?.let { resolver.delete(it, null, null) }
         } finally {
             image.close()
         }
@@ -2529,6 +2519,7 @@ class Camera2Provider(
      * rate (VideoEncodingPolicy). Audio zoom applies to recordings with sound.
      */
     private fun prepareRecorder(
+        kind: MediaKind,
         prefix: String,
         chars: CameraCharacteristics,
         size: Size,
@@ -2543,12 +2534,9 @@ class Camera2Provider(
         )
         Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
             if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
-        val resolver = context.contentResolver
-        val values = mediaSaver.newVideoValues(prefix).apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Unable to create video entry")
-        slowMoUri = uri // set first, so a failure below deletes the entry (abortSlowMo)
-        val pfd = resolver.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("Unable to open video file")
+        val video = mediaSaver.openVideo(kind, prefix) ?: throw IllegalStateException("Unable to create video entry")
+        slowMoUri = video.uri // a failure below deletes the entry (abortSlowMo)
+        val pfd = video.file
         slowMoPfd = pfd
         return MediaRecorder(context).apply {
             mediaRecorder = this
@@ -2571,6 +2559,7 @@ class Camera2Provider(
             setOrientationHint(outputRotation(chars))
             locationProvider()?.let { setLocation(it.latitude.toFloat(), it.longitude.toFloat()) }
             configure()
+            if (video.sizeLimit > 0) setMaxFileSize(video.sizeLimit)
             setOutputFile(pfd.fileDescriptor)
             prepare()
             if (withAudio && currentPrefs.audioZoom) applyAudioZoom(this, chars)
@@ -2639,6 +2628,14 @@ class Camera2Provider(
         repeat: (CameraCaptureSession, List<Surface>) -> Unit,
     ) {
         val targets = listOfNotNull(preview, recorderSurface)
+        recorder.setOnInfoListener { _, what, _ ->
+            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) {
+                backgroundHandler?.post {
+                    // Stopped by hand in the same moment: that has reported it.
+                    if (token == recordingToken) finishRecording({ onError(VideoSizeLimitException()) }, onError)
+                }
+            }
+        }
         fun fallBack(cause: Exception?) {
             if (preview != null) {
                 Log.w(TAG, "$label session with live preview failed; recording without it", cause)
@@ -2700,7 +2697,7 @@ class Camera2Provider(
                 ?.filter { it.upper == 30 }?.minByOrNull { it.lower } ?: Range(15, 30)
 
             // The encoder gets 30 frames per second of output.
-            val recorder = prepareRecorder("TIMELAPSE", chars, size, 12_000_000, SlowMotion.PLAYBACK_FPS) {
+            val recorder = prepareRecorder(MediaKind.TIME_LAPSE, "TIMELAPSE", chars, size, 12_000_000, SlowMotion.PLAYBACK_FPS) {
                 setCaptureRate(TIME_LAPSE_CAPTURE_FPS)
             }
             val preview = attachRecordingPreview(size, chars)
@@ -2758,7 +2755,7 @@ class Camera2Provider(
             )
             video.note?.let { Log.i(TAG, "Lens video: $it") }
 
-            val recorder = prepareRecorder("VID", chars, size, video.bitRate, video.encoderFps, withAudio) {
+            val recorder = prepareRecorder(MediaKind.VIDEO, "VID", chars, size, video.bitRate, video.encoderFps, withAudio) {
                 setVideoFrameRate(video.encoderFps) // overrides prepareRecorder's 30 fps default
             }
             val preview = attachRecordingPreview(size, chars)
@@ -2801,7 +2798,7 @@ class Camera2Provider(
             val size = Size(config.width, config.height)
             Log.i(TAG, "Slow motion: ${size.width}x${size.height} at ${config.fps} fps")
 
-            val recorder = prepareRecorder("SLOMO", chars, size, SlowMotion.bitRate(config), config.fps) {
+            val recorder = prepareRecorder(MediaKind.SLOW_MOTION, "SLOMO", chars, size, SlowMotion.bitRate(config), config.fps) {
                 setCaptureRate(config.fps.toDouble())
             }
             // Every output of a high-speed session must have the recording's size.
@@ -2841,7 +2838,7 @@ class Camera2Provider(
         mediaRecorder = null
         slowMoPfd?.close()
         slowMoPfd = null
-        slowMoUri?.let { context.contentResolver.delete(it, null, null) }
+        slowMoUri?.let { deleteEntry(it) }
         slowMoUri = null
         closeCamera()
         releaseRecordingPreviewSurface()
@@ -2880,14 +2877,22 @@ class Camera2Provider(
             // Stopped before the camera was even open.
             uri == null -> onError(Exception("Video too short"))
             ok -> {
-                context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                onSuccess(uri.toString())
+                // 0 rows or an exception: the entry went with the SD card it was on.
+                val published = runCatching {
+                    context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                }.onFailure { Log.w(TAG, "Recording not published", it) }.getOrDefault(0)
+                if (published > 0) onSuccess(uri.toString()) else onError(Exception("The video could not be saved"))
             }
             else -> {
-                context.contentResolver.delete(uri, null, null)
+                deleteEntry(uri)
                 onError(Exception("Video too short"))
             }
         }
+    }
+
+    /** MediaStore throws for an entry on an SD card that was taken out. */
+    private fun deleteEntry(uri: Uri) {
+        runCatching { context.contentResolver.delete(uri, null, null) }.onFailure { Log.w(TAG, "Entry not deleted: $uri", it) }
     }
 
     override fun setRecordingPreview(target: RecordingPreviewTarget?) {
@@ -3000,6 +3005,7 @@ class Camera2Provider(
             val chars = cameraManager.getCameraCharacteristics(cameraId)
             AstroCapture(
                 context = context,
+                mediaSaver = mediaSaver,
                 cameraManager = cameraManager,
                 handler = handler,
                 cameraId = cameraId,

@@ -6,8 +6,9 @@ enum class SaveParent(val directory: String) {
 }
 
 /**
- * Where new photos and videos go (Settings > General > Save folder): one folder below DCIM or
- * Pictures. Astro sessions and Night test data keep folders of their own.
+ * A folder new photos and videos can go to (Settings > General > Save folder), one level below
+ * DCIM or Pictures; [SaveFolders] says which one each kind uses. Astro sessions and Night test
+ * data keep folders of their own.
  *
  * Only [of] and [fromStored] make one, so its name is always one that MediaStore takes unchanged.
  * Stored as [relativePath] (string key save_folder).
@@ -64,9 +65,78 @@ data class SaveFolder private constructor(val parent: SaveParent, val name: Stri
         }
 
         /** The stored folder; [DEFAULT] when nothing (or nothing usable) is stored. */
-        fun fromStored(stored: String?): SaveFolder {
-            val parent = SaveParent.entries.firstOrNull { it.directory == stored?.substringBefore('/') } ?: return DEFAULT
-            return of(parent, stored.orEmpty().substringAfter('/', "")) ?: DEFAULT
+        fun fromStored(stored: String?): SaveFolder = parse(stored) ?: DEFAULT
+
+        /** The folder with this [relativePath], or null when nothing (or nothing usable) is stored. */
+        fun parse(stored: String?): SaveFolder? {
+            val parent = SaveParent.entries.firstOrNull { it.directory == stored?.substringBefore('/') } ?: return null
+            return of(parent, stored.orEmpty().substringAfter('/', ""))
         }
+    }
+}
+
+/**
+ * What a new file is, as far as its folder goes. The capture code says which one it saves
+ * (MediaSaver has no default), so a new save path has to choose.
+ * [key] is the suffix of the preference that stores the type's own folder (save_folder_portrait...).
+ */
+enum class MediaKind(val key: String) {
+    /** Everything taken in Photo mode except Night shots: single, HDR, burst, RAW, Zoom Enhance; also photos taken during a video. */
+    PHOTO("photo"),
+    /** Portrait photos and the originals kept with them. */
+    PORTRAIT("portrait"),
+    /** Night mode, and Photo mode shots that Auto Night took over. */
+    NIGHT("night"),
+    SLOW_MOTION("slow_motion"),
+    TIME_LAPSE("time_lapse"),
+    VIDEO("video"),
+    PANORAMA("panorama"),
+    LONG_EXPOSURE("long_exposure"),
+    SCAN("scan");
+
+    /** The mode's name in the camera. */
+    val label: String
+        get() = CameraModes.label(
+            when (this) {
+                PHOTO -> CameraMode.PHOTO
+                PORTRAIT -> CameraMode.PORTRAIT
+                NIGHT -> CameraMode.NIGHT_SIGHT
+                SLOW_MOTION -> CameraMode.SLOW_MO
+                TIME_LAPSE -> CameraMode.TIME_LAPSE
+                VIDEO -> CameraMode.VIDEO
+                PANORAMA -> CameraMode.PANORAMA
+                LONG_EXPOSURE -> CameraMode.LONG_EXPOSURE
+                SCAN -> CameraMode.SCAN
+            }
+        )
+
+    companion object {
+        /** Kinds that can have a folder of their own; plain photos always go to the main one. */
+        val withOwnFolder = entries - PHOTO
+    }
+}
+
+/** The [main] save folder and the kinds that have their [own]; all others go to [main]. All are on the same [storage]. */
+data class SaveFolders(
+    val main: SaveFolder = SaveFolder.DEFAULT,
+    val own: Map<MediaKind, SaveFolder> = emptyMap(),
+    val storage: SaveStorage = SaveStorage.PHONE,
+) {
+    fun folderFor(kind: MediaKind): SaveFolder = own[kind] ?: main
+
+    /**
+     * The folder a new [kind] file is saved in. Where a plain file [isBlocked]s the chosen folder's
+     * place, the main folder is used, then DCIM/Camera.
+     */
+    fun usableFolder(kind: MediaKind, isBlocked: (SaveFolder) -> Boolean): SaveFolder =
+        listOf(folderFor(kind), main).firstOrNull { !isBlocked(it) } ?: SaveFolder.DEFAULT
+
+    companion object {
+        /** [storedFor]: the stored folder of a kind. Missing or unusable ones follow the main folder. */
+        fun fromStored(main: String?, storage: String? = null, storedFor: (MediaKind) -> String?): SaveFolders = SaveFolders(
+            main = SaveFolder.fromStored(main),
+            own = MediaKind.withOwnFolder.mapNotNull { kind -> SaveFolder.parse(storedFor(kind))?.let { kind to it } }.toMap(),
+            storage = SaveStorage.fromStored(storage),
+        )
     }
 }

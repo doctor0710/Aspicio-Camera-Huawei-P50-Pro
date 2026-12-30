@@ -226,11 +226,13 @@ open class MainActivity : ComponentActivity() {
         }
         val processor = ImageProcessor(this)
         val userPreferencesRepository = UserPreferencesRepository(this)
-        val mediaSaver = MediaSaver(this, saveFolder = {
+        val mediaSaver = MediaSaver(this, saveFolders = {
             val state = if (::viewModel.isInitialized) viewModel.uiState.value else null
             // Over the lock screen the camera shows before the settings are read: a shot that early waits for them.
-            if (state?.preferencesLoaded == true) state.userPreferences.saveFolder
-            else runBlocking { userPreferencesRepository.saveFolder() }
+            if (state?.preferencesLoaded == true) state.userPreferences.saveFolders
+            else runBlocking { userPreferencesRepository.saveFolders() }
+        }, onCardProblem = { problem ->
+            runOnUiThread { if (::viewModel.isInitialized) viewModel.onCardProblem(problem) }
         })
         val cameraXProvider = CameraXProvider(this, processor, mediaSaver, geotag)
         val camera2Provider = Camera2Provider(this, processor, mediaSaver, geotag)
@@ -604,6 +606,7 @@ fun CameraScreen(
                     pipelineUsesCamera2 = uiState.capturePipeline?.usesCamera2 == true,
                     recording = uiState.isRecording,
                     camera2VideoMode = CameraModes.isCamera2Video(uiState.currentMode),
+                    astroSession = uiState.astroSession != null,
                 ),
                 onViewfinderStalled = { viewModel.restartViewfinder() },
                 deliveredFrames = viewModel::deliveredFrames,
@@ -1021,6 +1024,7 @@ fun CameraScreen(
                     onVideoFrameRateChange = { viewModel.updateVideoFrameRate(it) },
                     onHdrToggle = { viewModel.updateHdrPhoto(it) },
                     onRecordAudioToggle = { viewModel.updateRecordAudio(it) },
+                    onMicLevelChange = { viewModel.updateMicLevel(it) },
                     onGridModeChange = { viewModel.updateGridMode(it) },
                     onLevelerToggle = { viewModel.toggleLeveler() },
                     onLocationTaggingToggle = { viewModel.toggleLocationTagging() },
@@ -1136,6 +1140,18 @@ fun CameraScreen(
                 com.fearmikey.camera.ui.camera.RecordingTimerPill(
                     duration = uiState.recordingDuration,
                     isPaused = uiState.isPaused,
+                )
+            }
+            // Below the recording time, and below the manual controls' strip when that is there.
+            ReadInOwnScope(viewModel.soundWarning.collectAsState()) { warning ->
+                com.fearmikey.camera.ui.camera.SoundWarningPill(
+                    warning = if (uiState.isRecording && !uiState.isPaused) warning else com.fearmikey.camera.domain.model.SoundWarning.NONE,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(
+                            top = systemBarsPadding.calculateTopPadding() + com.fearmikey.camera.ui.camera.TopBarHeight +
+                                (if (uiState.isProMode) 100.dp else 48.dp),
+                        )
                 )
             }
 

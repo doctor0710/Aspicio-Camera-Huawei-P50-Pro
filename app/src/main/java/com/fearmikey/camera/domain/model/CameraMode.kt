@@ -30,7 +30,7 @@ object CameraModes {
         CameraMode.SLOW_MO -> "Slow motion"
         CameraMode.PORTRAIT -> "Portrait"
         CameraMode.PANORAMA -> "Panorama"
-        CameraMode.SCAN -> "Scan"
+        CameraMode.SCAN -> "Page Scan"
         CameraMode.LONG_EXPOSURE -> "Long exposure"
         CameraMode.TIME_LAPSE -> "Time lapse"
         CameraMode.ASTRO -> "Astro"

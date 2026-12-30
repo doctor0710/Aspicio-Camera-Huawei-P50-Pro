@@ -29,6 +29,7 @@ import com.fearmikey.camera.domain.model.RearLens
 typealias MeteringPointProvider = (x: Float, y: Float, size: Float) -> MeteringPoint?
 
 private val NO_CROP = kotlinx.coroutines.flow.MutableStateFlow(1f)
+private val NO_WARNING = kotlinx.coroutines.flow.MutableStateFlow(com.fearmikey.camera.domain.model.SoundWarning.NONE)
 
 interface CaptureEngine {
     fun bindToLifecycle(
@@ -80,6 +81,9 @@ interface CaptureEngine {
 
     /** Video at 60 fps shows a 16:9 viewfinder although another shape is chosen (VideoStreamPolicy.videoViewfinderShape). */
     val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean>
+
+    /** Whether the running recording's sound is too loud, and why. Camera2 recordings can't tell (always NONE). */
+    val soundWarning: kotlinx.coroutines.flow.StateFlow<com.fearmikey.camera.domain.model.SoundWarning> get() = NO_WARNING
     fun pauseVideo()
     fun resumeVideo()
     fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
@@ -226,10 +230,10 @@ interface CaptureEngine {
 
     /**
      * Scan mode: takes a photo into memory (upright, cropped to the viewfinder) and looks for the
-     * document in it. [onCaptured] (main thread) gets the photo and the outline (DocumentQuad
-     * layout), null when none was found. Nothing is saved yet.
+     * document in it. [onCaptured] (main thread) gets the photo and the outline, null when none
+     * was found. Nothing is saved yet.
      */
-    fun captureDocument(onCaptured: (Bitmap, FloatArray?) -> Unit, onError: (Exception) -> Unit) {
+    fun captureDocument(onCaptured: (Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
         onError(UnsupportedOperationException("Scanning isn't available"))
     }
 

@@ -12,7 +12,7 @@ class SaveFolderTest {
 
     @Test
     fun existingUsersKeepDcimCamera() {
-        assertEquals("DCIM/Camera", UserPreferences().saveFolder.relativePath)
+        assertEquals("DCIM/Camera", UserPreferences().saveFolders.main.relativePath)
         assertSame(SaveFolder.CAMERA, SaveFolder.fromStored(null))
     }
 
