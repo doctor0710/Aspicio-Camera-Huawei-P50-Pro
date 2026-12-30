@@ -113,6 +113,7 @@ import com.fearmikey.camera.ui.camera.FocusStatus
 import com.fearmikey.camera.ui.camera.detectViewfinderTaps
 import com.fearmikey.camera.ui.camera.formatZoom
 import com.fearmikey.camera.data.engine.CameraXProvider
+import com.fearmikey.camera.data.engine.ExternalMics
 import com.fearmikey.camera.data.engine.DeviceChecker
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
 import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
@@ -234,8 +235,9 @@ open class MainActivity : ComponentActivity() {
         }, onCardProblem = { problem ->
             runOnUiThread { if (::viewModel.isInitialized) viewModel.onCardProblem(problem) }
         })
-        val cameraXProvider = CameraXProvider(this, processor, mediaSaver, geotag)
-        val camera2Provider = Camera2Provider(this, processor, mediaSaver, geotag)
+        val externalMics = ExternalMics(this).also(lifecycle::addObserver)
+        val cameraXProvider = CameraXProvider(this, processor, mediaSaver, externalMics, geotag)
+        val camera2Provider = Camera2Provider(this, processor, mediaSaver, externalMics, geotag)
         val hybridCaptureEngine = HybridCaptureEngine(cameraXProvider, camera2Provider)
         val mediaRepository = MediaRepository(this)
         viewModel = CameraViewModel(

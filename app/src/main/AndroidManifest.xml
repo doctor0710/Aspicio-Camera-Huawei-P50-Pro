@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Audio track for videos (optional: videos are silent if denied). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Opens the link to a Bluetooth microphone for a recording (ExternalMics). Granted at install, no dialog. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Only requested when the user enables "Save location" (framework LocationManager, no Play Services). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
