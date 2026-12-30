@@ -16,6 +16,19 @@ enum class ScanFilter(val label: String, val nativeMode: Int) {
 }
 
 /**
+ * What detection found: [corners] (DocumentQuad layout), and whether it is [certain], i.e. all
+ * four sides are clear edges in the photo. An uncertain outline is shown to the user to check
+ * before the page is flattened with it.
+ */
+class DetectedDocument(val corners: FloatArray, val certain: Boolean) {
+    companion object {
+        /** Reads NativeVisionBridge.nativeDetectDocument's packed result. */
+        fun fromNative(packed: FloatArray?): DetectedDocument? =
+            if (packed == null || packed.size < 9) null else DetectedDocument(packed.copyOf(8), packed[8] > 0.5f)
+    }
+}
+
+/**
  * Document outlines as 8 floats: x,y of the top-left, top-right, bottom-right and bottom-left
  * corners, normalized (0..1) to the image. Pure Kotlin so it is unit tested on the JVM.
  */

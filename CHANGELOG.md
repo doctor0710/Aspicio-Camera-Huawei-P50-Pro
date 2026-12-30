@@ -9,9 +9,19 @@ All notable changes to this project will be documented in this file.
 - Mic level: a slider below Record audio (Video settings > More, and Settings > Video) records videos up to 10 dB louder, for phones whose microphone is too quiet, or up to 15 dB quieter. At 0 dB, the default, the sound stays exactly as the microphone delivers it. A boost can't distort loud sounds: a limiter turns them down in time. It also applies to videos taken by holding the shutter, but not to extra lenses that are separate cameras, where the slider is off.
 - While recording, a small note below the time says when the sound is too loud: "Mic level too high" when the boost has to be held back all the time, or "Sound too loud for the mic" when the microphone itself can't take it (that one also without a boost).
 
+### Changed
+
+- The Scan mode is now called Page Scan, so it isn't mistaken for the QR code scanner.
+- Page Scan finds pages better: a hard shadow across the page or a turned page no longer pulls a corner away, smaller pages (from about 4% of the picture) are found, and dark things such as a black keyboard are no longer taken for a page. When it isn't sure about the outline, it opens the corner editor so you can check it before the page is flattened.
+- The setup now asks for notifications together with the camera and microphone (Android 13 and up), so the quiet What's new notification after an update is on unless you decline. If you have already done the setup, turn it on in Settings > Advanced > What's new notifications.
+
 ### Improved
 
 - Notifications, calls and alarms no longer make a sound or vibrate while you record a video or take a photo, so they can't end up in the video or shake the shot. They still arrive, and everything is back to normal right after. Astro and Time lapse, which can run for hours, only stop the vibration, so an alarm still rings.
+
+### Fixed
+
+- Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
 
 ## [1.7.0] - 2026-12-29
 
