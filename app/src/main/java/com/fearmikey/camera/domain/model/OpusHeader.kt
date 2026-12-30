@@ -10,6 +10,10 @@ import java.nio.ByteOrder
  * Android's own "AOPUSHDR" block. MP4's has the same fields, but as version 0 and with the high byte
  * first. Media3 1.9.0 copies the bytes after the first eight as they are, and players such as
  * ffmpeg's then refuse the whole file.
+ *
+ * Players built on Media3 (up to 1.11.1 at least, for example in Signal) read the pre-skip with the
+ * low byte first, against the MP4 rules: the usual 312 samples became 14337, so they dropped the
+ * first 0.3 s of sound. [eitherWay] writes a pre-skip that both readings agree on.
  */
 object OpusHeader {
     private val MAGIC = "OpusHead".toByteArray(Charsets.US_ASCII)
@@ -34,11 +38,14 @@ object OpusHeader {
             put(MAGIC)
             put(0) // dOps version
             put(channels)
-            putShort(preSkip)
+            putShort(eitherWay(preSkip.toInt() and 0xFFFF).toShort())
             putInt(sampleRate)
             putShort(gain)
             put(mappingFamily)
             repeat(table) { put(header.get()) }
         }.array()
     }
+
+    /** The closest number of samples whose two bytes are equal: 257 for 312, which is 1 ms less. */
+    internal fun eitherWay(preSkip: Int): Int = ((preSkip + 128) / 257).coerceAtMost(255) * 257
 }
