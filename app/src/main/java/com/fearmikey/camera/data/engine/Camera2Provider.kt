@@ -76,6 +76,8 @@ import com.fearmikey.camera.domain.model.NightTestSeries
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.CameraModes
+import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
@@ -163,6 +165,13 @@ class Camera2Provider(
     private var slowMoPfd: ParcelFileDescriptor? = null
     /** Surface over the UI's recording preview texture for the current recording. */
     private var recordingPreviewSurface: Surface? = null
+    /** Hidden-lens preview: surface over the viewfinder's SurfaceTexture, kept while bound. */
+    private var hiddenPreviewSurface: Surface? = null
+    private var hiddenPreviewCamera: CameraDevice? = null
+    private var hiddenPreviewToken = 0
+    /** Hidden ids whose openCamera() failed this session: never retry aggressively. */
+    private val failedHiddenIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var cameraReadyListener: (() -> Unit)? = null
     /** Bumped by every stop/abort; callbacks of an older start see a new value and back out. */
     private var recordingToken = 0
     @Volatile private var recordingPreview: RecordingPreviewTarget? = null
@@ -281,7 +290,17 @@ class Camera2Provider(
             focusPoint = null
             lockedFocusDistance = null
         }
+        val wasHidden = isHiddenSelector(currentCameraSelector)
+        // A new bind is a fresh try: a transient failure (e.g. after backgrounding) must
+        // not blacklist this lens for the whole session.
+        if (isHiddenSelector(cameraSelector)) failedHiddenIds.remove(findCameraId(cameraSelector))
         currentCameraSelector = cameraSelector
+        // Leaving a hidden lens: release its preview session before CameraX tries to open
+        // the device (a held session makes the main-camera bind fail).
+        if (wasHidden && !isHiddenSelector(cameraSelector)) stopHiddenPreview()
+        // Hidden lenses (probed ids absent from cameraIdList) have no CameraX preview:
+        // this provider owns the viewfinder session instead.
+        if (isHiddenSelector(cameraSelector)) startHiddenPreview()
         // For the next Night capture's countdown, which is computed at the touch (expectHold).
         if (holdLens?.first != cameraSelector) {
             kotlin.concurrent.thread(name = "NightHoldLens") {
@@ -291,6 +310,105 @@ class Camera2Provider(
                     lensFor(cameraSelector)?.let { (_, id, chars) -> chars.physicalCameraIds.forEach { lensZoom(id, it) } }
                 }
             }
+        }
+    }
+
+    private fun isHiddenSelector(selector: CameraSelector): Boolean = LensSelectors.isHidden(selector)
+
+    /**
+     * Preview session for a hidden lens on the RecordingPreview TextureView (like a Camera2
+     * recording: CameraX is not bound, so its PreviewView stops). The UI shows that view for
+     * hidden lenses and hands its texture through [setRecordingPreview]; retry there if it
+     * has not arrived yet.
+     */
+    private fun startHiddenPreview(attempt: Int = 0) {
+        val id = findCameraId(currentCameraSelector) ?: return
+        if (id in failedHiddenIds) {
+            Log.w(TAG, "Hidden lens $id previously failed to open; skipping preview")
+            return
+        }
+        startBackgroundThread()
+        val token = ++hiddenPreviewToken
+        backgroundHandler?.post {
+            if (token != hiddenPreviewToken) return@post
+            // The RecordingPreview TextureView may not have handed its texture yet (e.g.
+            // returning from the background): retry a few times instead of giving up.
+            if (recordingPreview == null) {
+                if (attempt < 5) {
+                    backgroundHandler?.postDelayed({ if (hiddenPreviewToken == token) startHiddenPreview(attempt + 1) }, 300)
+                }
+                return@post
+            }
+            closeCamera()
+            hiddenPreviewSurface?.release()
+            hiddenPreviewSurface = null
+            hiddenPreviewCamera = null
+            openCamera(id, { camera ->
+                if (token != hiddenPreviewToken || camera.id != id) { camera.close(); return@openCamera }
+                try {
+                    val chars = characteristics(camera)
+                    val map = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+                    val sizes = map?.getOutputSizes(SurfaceTexture::class.java).orEmpty()
+                    val size = sizes.filter { it.width <= 1920 && it.height <= 1080 }
+                        .maxByOrNull { it.width * it.height } ?: Size(1280, 720)
+                    val surface = attachRecordingPreview(size, chars)?.also { hiddenPreviewSurface = it }
+                        ?: return@openCamera
+                    hiddenPreviewCamera = camera
+                    createSession(camera, listOf(surface), onConfigured = { session ->
+                        if (token != hiddenPreviewToken) return@createSession
+                        try {
+                            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                addTarget(surface)
+                                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                applyCommon(this)
+                                applyPhotoStabilization(this, chars)
+                                applyManualPreview(this, chars)
+                            }.build()
+                            session.setRepeatingRequest(request, null, backgroundHandler)
+                            Log.i(TAG, "Hidden lens $id preview started (${size.width}x${size.height})")
+                            ContextCompat.getMainExecutor(context).execute { cameraReadyListener?.invoke() }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Hidden lens $id preview request failed", e)
+                            failedHiddenIds.add(id)
+                        }
+                    }, onFailed = {
+                        Log.w(TAG, "Hidden lens $id preview session failed")
+                        failedHiddenIds.add(id)
+                    })
+                } catch (e: Exception) {
+                    Log.w(TAG, "Hidden lens $id preview setup failed", e)
+                    failedHiddenIds.add(id)
+                }
+            }, { e ->
+                Log.w(TAG, "Hidden lens $id failed to open", e)
+                failedHiddenIds.add(id)
+            })
+        } ?: return
+    }
+
+    /**
+     * Closes the hidden preview session before a capture/recording takes the device, and
+     * waits for the close on the background thread: CameraX binding the main camera while
+     * the hidden device is still closing fails (frozen preview, stale zoom). Called from
+     * the main thread; the wait is brief (a device close, not a capture).
+     */
+    fun stopHiddenPreview() {
+        hiddenPreviewToken++
+        val handler = backgroundHandler
+        if (handler == null || android.os.Looper.myLooper() == handler.looper) {
+            closeCamera()
+            return
+        }
+        val done = java.util.concurrent.CountDownLatch(1)
+        handler.post { closeCamera(); done.countDown() }
+        try { done.await(1_000, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+    }
+
+    /** Restarts the hidden preview after a capture/recording released the device. */
+    fun restoreHiddenPreview() {
+        if (isHiddenSelector(currentCameraSelector) && findCameraId(currentCameraSelector) !in failedHiddenIds) {
+            startHiddenPreview()
         }
     }
 
@@ -319,11 +437,14 @@ class Camera2Provider(
         val labelScale = ZoomPresets.labelScale(cameraManager, cameraId, isFront)
         return CameraHardwareCapabilities(
             isoRange = isoRange,
+            // Full sensor range (no 1 s cap): a long shutter is allowed, even if choppy.
             shutterSpeedRange = shutterSpeedRange,
             minFocusDistance = minFocusDistance,
             zoomRange = zoomRange,
             zoomPresets = ZoomPresets.compute(cameraManager, cameraId, zoomRange.lower, zoomRange.upper, isFront, labelScale),
             zoomLabelScale = labelScale,
+            // The Pro menu gates ISO/shutter on this (CameraXProvider sets it too).
+            supportsManualSensor = supportsManualSensor(characteristics),
             fps60Resolutions = FrameRateSupport.of(cameraId, characteristics),
         )
     }
@@ -2440,6 +2561,73 @@ class Camera2Provider(
         }
     }
 
+    /**
+     * Manual controls on a live preview (hidden lenses): same simulated viewfinder exposure as
+     * CameraXProvider.applyProConfigLive (slow shutters shown as gain, never dropping the
+     * frame rate), plus manual focus / white balance. The photo itself uses [applyProConfig].
+     */
+    private fun applyManualPreview(builder: CaptureRequest.Builder, chars: CameraCharacteristics) {
+        if (!isProMode) return
+        val cfg = currentProConfig
+        if (cfg.hasManualExposure) {
+            val view = ViewfinderExposure.of(
+                cfg.shutterSpeedNs ?: ProConfig.MANUAL_DEFAULT_SHUTTER_NS,
+                cfg.iso ?: ProConfig.MANUAL_DEFAULT_ISO,
+                maxIso = chars[CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE]?.upper ?: (cfg.iso ?: ProConfig.MANUAL_DEFAULT_ISO),
+                maxBoost = chars[CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE]?.upper,
+                maxShutterNs = if (CameraModes.isVideo(currentMode)) ViewfinderExposure.VIDEO_MAX_SHUTTER_NS
+                    else ViewfinderExposure.PHOTO_MAX_SHUTTER_NS,
+            )
+            builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_OFF
+            builder[CaptureRequest.SENSOR_SENSITIVITY] = view.iso
+            builder[CaptureRequest.SENSOR_EXPOSURE_TIME] = view.shutterNs
+            view.boost?.let { builder[CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST] = it }
+        }
+        cfg.focusDistance?.let {
+            builder[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_OFF
+            builder[CaptureRequest.LENS_FOCUS_DISTANCE] = it
+        }
+        cfg.whiteBalanceKelvin?.let { kelvin ->
+            builder[CaptureRequest.CONTROL_AWB_MODE] = when {
+                kelvin < 3300 -> CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+                kelvin < 4600 -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+                kelvin < 6000 -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                else -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
+            }
+        }
+    }
+
+    /**
+     * Manual exposure/focus/white balance for a lens-video recording (TEMPLATE_RECORD): AE off,
+     * ISO and shutter clamped only to the sensor ranges. A shutter longer than one frame at
+     * [fps] is allowed (the recording gets choppy, but the user prefers that to dark frames).
+     * No AE fps range when manual (it conflicts with the fixed shutter).
+     */
+    private fun applyManualRecording(builder: CaptureRequest.Builder, chars: CameraCharacteristics, fps: Int) {
+        val cfg = currentProConfig
+        val isoRange = chars[CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE]
+        val exposureRange = chars[CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE]
+        val iso = (cfg.iso ?: ProConfig.MANUAL_DEFAULT_ISO).let { isoRange?.let { r -> it.coerceIn(r.lower, r.upper) } ?: it }
+        val shutter = (cfg.shutterSpeedNs ?: ProConfig.MANUAL_DEFAULT_SHUTTER_NS)
+            .let { exposureRange?.let { r -> it.coerceIn(r.lower, r.upper) } ?: it }
+        builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_OFF
+        builder[CaptureRequest.SENSOR_SENSITIVITY] = iso
+        builder[CaptureRequest.SENSOR_EXPOSURE_TIME] = shutter
+        cfg.focusDistance?.let {
+            builder[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_OFF
+            builder[CaptureRequest.LENS_FOCUS_DISTANCE] = it
+        }
+        cfg.whiteBalanceKelvin?.let { kelvin ->
+            builder[CaptureRequest.CONTROL_AWB_MODE] = when {
+                kelvin < 3300 -> CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+                kelvin < 4600 -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+                kelvin < 6000 -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                else -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
+            }
+        }
+        Log.i(TAG, "Lens video manual: ISO $iso, shutter ${shutter}ns at $fps fps")
+    }
+
     /** Manual controls, only while the panel is on (same rules as CameraXProvider.applyProConfigLive). */
     private fun applyProConfig(builder: CaptureRequest.Builder) {
         if (!isProMode) return
@@ -2777,7 +2965,11 @@ class Camera2Provider(
                     targets.forEach { addTarget(it) }
                     applyCommon(this)
                     applyTorch(this, chars)
-                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                    if (isProMode && currentProConfig.hasManualExposure) {
+                        applyManualRecording(this, chars, video.encoderFps)
+                    } else {
+                        set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                    }
                     // The session is new and the zoom fixed: Strong for far zoom needs no switch here.
                     applyVideoStabilization(
                         this, chars, "Lens video",
@@ -2915,6 +3107,8 @@ class Camera2Provider(
 
     override fun setRecordingPreview(target: RecordingPreviewTarget?) {
         recordingPreview = target
+        // The hidden-lens preview view arrived after bindToLifecycle: start it now.
+        if (target != null && isHiddenSelector(currentCameraSelector)) startHiddenPreview()
     }
 
     /**
@@ -2982,7 +3176,9 @@ class Camera2Provider(
         findMainCameraId(CameraSelector.DEFAULT_BACK_CAMERA)?.let { LensCatalog.extraLenses(cameraManager, it) }.orEmpty()
     }
 
-    override fun getRearLenses(): List<com.fearmikey.camera.domain.model.RearLens> = rearLensScan
+    override fun getRearLenses(): List<com.fearmikey.camera.domain.model.RearLens> = rearLensScan.also { lenses ->
+        lenses.forEach { LensSelectors.markHidden(it.id, it.hidden) }
+    }
 
     // CameraXProvider decides this (HybridCaptureEngine asks it); Camera2 records whatever it is given.
     override val videoNeedsCamera2: Boolean get() = false
@@ -3093,11 +3289,33 @@ class Camera2Provider(
 
     override fun updateManualConfig(config: ProConfig) {
         currentProConfig = config
+        // Re-send a live hidden-lens preview so manual sliders take effect at once.
+        if (hiddenPreviewCamera != null && captureSession != null) setZoom(currentZoomRatio)
     }
 
     override fun setZoom(ratio: Float) {
         // Applied to Camera2 bursts so Night/HDR respect the selected zoom.
         currentZoomRatio = ratio
+        // A live hidden-lens preview re-sends its repeating request at the new zoom.
+        val camera = hiddenPreviewCamera
+        val surface = hiddenPreviewSurface
+        val session = captureSession
+        if (camera != null && surface != null && session != null) {
+            backgroundHandler?.post {
+                if (hiddenPreviewCamera != camera || captureSession != session) return@post
+                runCatching {
+                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                        addTarget(surface)
+                        set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                        applyCommon(this)
+                        applyPhotoStabilization(this, characteristics(camera))
+                        applyManualPreview(this, characteristics(camera))
+                    }.build()
+                    session.setRepeatingRequest(request, null, backgroundHandler)
+                }
+            }
+        }
     }
 
     /** CONTROL_ZOOM_RATIO_RANGE's upper end per camera id (read once; 0 = unknown). */
@@ -3155,7 +3373,7 @@ class Camera2Provider(
     override fun setGestureTriggerEnabled(enabled: Boolean) {}
     override fun setOnGestureListener(listener: (GestureResult) -> Unit) {}
     override fun setOnPanoramaProgressListener(listener: (com.fearmikey.camera.domain.model.PanoramaProgress) -> Unit) {}
-    override fun setOnCameraReadyListener(listener: () -> Unit) {}
+    override fun setOnCameraReadyListener(listener: () -> Unit) { cameraReadyListener = listener }
 
     override fun setTargetRotation(rotation: Int) {
         targetRotation = rotation

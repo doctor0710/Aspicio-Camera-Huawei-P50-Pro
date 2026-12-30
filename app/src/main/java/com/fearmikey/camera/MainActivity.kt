@@ -665,16 +665,19 @@ fun CameraScreen(
                     // Video on a lens without CameraX recorder profiles records through Camera2 too.
                     val lensVideo = uiState.currentMode == CameraMode.VIDEO && uiState.videoViaCamera2
                     val camera2Video = CameraModes.isCamera2Video(uiState.currentMode) || lensVideo
+                    // Hidden lenses have no CameraX preview: their live view is this TextureView.
+                    val hiddenLens = uiState.rearLenses.any { it.id == uiState.rearLensId && it.hidden }
                     // Wherever the next shot can be a Night capture (the view must exist before it starts).
                     val nightLiveView = uiState.currentMode == CameraMode.NIGHT_SIGHT ||
                         uiState.modeCaps.effectiveLightMode == LightMode.AUTO_NIGHT_SIGHT || uiState.isHoldStillCapture
-                    if (camera2Video || nightLiveView) {
+                    if (camera2Video || nightLiveView || hiddenLens) {
                         val timeLapse = uiState.currentMode == CameraMode.TIME_LAPSE
                         com.fearmikey.camera.ui.camera.RecordingPreview(
                             previewView = previewView,
-                            isRecording = uiState.isRecording || uiState.isHoldStillCapture,
+                            isRecording = uiState.isRecording || uiState.isHoldStillCapture || hiddenLens,
                             // Night without a live view falls back to CameraPreview's sharp frozen frame.
                             fallbackText = when {
+                                hiddenLens -> null
                                 !camera2Video -> null
                                 timeLapse -> "Recording time lapse\nKeep the phone steady"
                                 lensVideo -> "Recording"

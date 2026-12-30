@@ -17,6 +17,8 @@ import kotlin.math.hypot
 object LensCatalog {
     private const val TAG = "LensCatalog"
     private const val FULL_FRAME_DIAGONAL_MM = 43.27f
+    /** Highest numeric camera id probed for hidden lenses (characteristics only, no open). */
+    private const val PROBE_MAX_ID = 19
 
     /**
      * Rear lenses photo and video can switch to besides the default camera [mainId] (the first
@@ -39,8 +41,27 @@ object LensCatalog {
                 null
             }
         }
+        // Hidden lenses (Huawei P50 Pro: 2 ultrawide, 3 telephoto, 4 monochrome) are absent
+        // from cameraIdList yet answer getCameraCharacteristics() by numeric id. Probe
+        // characteristics only — never openCamera() during discovery (an open can crash the HAL).
+        // LensRow.extraLenses still decides; keep only back-facing, backward-compatible,
+        // non-logical candidates with focal-length and sensor-size metadata.
+        val probed = (0..PROBE_MAX_ID).mapNotNull { n ->
+            val id = n.toString()
+            if (id == mainId || id in listed) return@mapNotNull null
+            runCatching { manager.getCameraCharacteristics(id) }.getOrNull()?.let { chars ->
+                if (chars[CameraCharacteristics.LENS_FACING] != facing) return@mapNotNull null
+                info(id, chars, listed = false, hidden = true).takeIf {
+                    it.backwardCompatible && !it.logicalMultiCamera && it.equivalentFocal != null
+                }
+            }
+        }
+        if (probed.isNotEmpty()) {
+            Log.i(TAG, "probed hidden candidates " +
+                probed.joinToString { "${it.id}=%.0fmm/%.0fMP".format(it.equivalentFocal ?: 0f, it.megapixels) })
+        }
         val minZoom = mainChars[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE]?.lower ?: 1f
-        LensRow.extraLenses(main, candidates, physical, minZoom).also { lenses ->
+        LensRow.extraLenses(main, candidates + probed, physical, minZoom).also { lenses ->
             Log.i(
                 TAG,
                 "main $mainId (physical ${main.physicalIds}, min zoom $minZoom), listed $listed, " +
@@ -52,7 +73,7 @@ object LensCatalog {
         emptyList()
     }
 
-    private fun info(id: String, chars: CameraCharacteristics, listed: Boolean): LensRow.LensInfo {
+    private fun info(id: String, chars: CameraCharacteristics, listed: Boolean, hidden: Boolean = false): LensRow.LensInfo {
         val caps = chars[CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES] ?: IntArray(0)
         val logical = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in caps
         val jpeg = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
@@ -66,6 +87,7 @@ object LensCatalog {
             equivalentFocal = equivalentFocal(chars),
             megapixels = jpeg?.let { it.width.toLong() * it.height / 1e6f } ?: 0f,
             fixedFocus = (chars[CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE] ?: 0f) == 0f,
+            hidden = hidden,
         )
     }
 

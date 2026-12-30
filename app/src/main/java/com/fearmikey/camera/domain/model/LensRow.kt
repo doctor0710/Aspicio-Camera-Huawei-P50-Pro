@@ -16,6 +16,8 @@ data class RearLens(
     val id: String,
     val zoom: Float,
     val megapixels: Float,
+    /** Not in CameraManager.cameraIdList: CameraX cannot open it; Camera2-only. */
+    val hidden: Boolean = false,
 ) {
     init {
         require(zoom > 0f) { "zoom must be positive" }
@@ -45,6 +47,8 @@ object LensRow {
         val megapixels: Float,
         /** LENS_INFO_MINIMUM_FOCUS_DISTANCE == 0. */
         val fixedFocus: Boolean,
+        /** Probed numerically but absent from CameraManager.cameraIdList (hidden lens). */
+        val hidden: Boolean = false,
     )
 
     /** Same field of view within this fraction: one lens. */
@@ -57,7 +61,9 @@ object LensRow {
      * Rear lenses to offer besides the default camera [main] (all facing the same way).
      * [physical] are the characteristics of [main]'s physical cameras (for a logical
      * multi-camera; ids that are listed too may appear in both lists), [mainMinZoom] its lowest
-     * zoom ratio (CONTROL_ZOOM_RATIO_RANGE). A lens gets a button when CameraX can open it, it is
+     * zoom ratio (CONTROL_ZOOM_RATIO_RANGE). A lens gets a button when it is listed (CameraX can
+     * open it) or [LensInfo.hidden] (a probed id CameraX never enumerates, opened by Camera2
+     * only), it is
      * an ordinary color camera of its own (not another logical camera, not a fixed-focus macro or
      * depth helper), and the default camera can't already reach that view by zooming (it is one
      * of the default camera's physical lenses, or has the same view as one, within its zoom
@@ -75,14 +81,14 @@ object LensRow {
         val reachableViews = physical.mapNotNull { p -> p.equivalentFocal?.let { it / mainEq } }
             .filter { it >= mainMinZoom * (1f - SAME_VIEW) }
         val offered = candidates.mapNotNull { c ->
-            if (c.id == main.id || !c.listed || !c.backwardCompatible || c.logicalMultiCamera) return@mapNotNull null
+            if (c.id == main.id || (!c.listed && !c.hidden) || !c.backwardCompatible || c.logicalMultiCamera) return@mapNotNull null
             val eq = c.equivalentFocal ?: return@mapNotNull null
             if (c.fixedFocus && c.megapixels < HELPER_MAX_MEGAPIXELS) return@mapNotNull null
             val zoom = eq / mainEq
             val behindMain = c.id in main.physicalIds && zoom >= mainMinZoom * (1f - SAME_VIEW)
             val sameAsReachable = reachableViews.any { sameView(it, zoom) }
             if (behindMain || sameAsReachable || sameView(zoom, 1f)) return@mapNotNull null
-            RearLens(c.id, zoom, c.megapixels)
+            RearLens(c.id, zoom, c.megapixels, hidden = c.hidden)
         }
         val unique = mutableListOf<RearLens>()
         offered.sortedByDescending { it.megapixels }.forEach { lens ->

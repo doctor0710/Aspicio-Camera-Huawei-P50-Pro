@@ -27,10 +27,11 @@ data class ProConfig(
 /**
  * What the viewfinder exposes with while a manual shutter is set. A stream can't deliver frames
  * faster than its exposure time, so a 1/2 s shutter on the viewfinder means two frames a second.
- * Past [MAX_SHUTTER_NS] the viewfinder therefore keeps a short exposure and makes up the
- * brightness with gain: ISO first, then the ISP's post-RAW [boost] (100 = none) where the camera
- * has one. The photo itself is taken with the shutter and ISO that were set. Where the gain runs
- * out (a long shutter at a high ISO) the viewfinder is darker than the photo will be.
+ * Photo modes show the real shutter up to [PHOTO_MAX_SHUTTER_NS] (1 s); past that the viewfinder
+ * keeps a short exposure and makes up the brightness with gain: ISO first, then the ISP's
+ * post-RAW [boost] (100 = none) where the camera has one. Video modes show the real shutter
+ * at any speed. The photo itself is taken with the shutter and ISO that were set. Where the
+ * gain runs out (a long shutter at a high ISO) the viewfinder is darker than the photo will be.
  */
 data class ViewfinderExposure(
     val shutterNs: Long,
@@ -39,21 +40,25 @@ data class ViewfinderExposure(
     val boost: Int?,
 ) {
     companion object {
-        /** 1/30 s: the viewfinder never drops below ~30 frames a second. */
+        /** 1/30 s: the viewfinder never drops below ~30 frames a second (the old default cap). */
         const val MAX_SHUTTER_NS = 33_333_333L
+        /** Photo modes show the real shutter up to this; slower ones are shown as gain. */
+        const val PHOTO_MAX_SHUTTER_NS = 1_000_000_000L
+        /** Video modes show the real shutter at any speed (no bottom limit). */
+        const val VIDEO_MAX_SHUTTER_NS = Long.MAX_VALUE
 
         /** The set shutter is too slow for the viewfinder, which shows a brightness match instead. */
-        fun isSimulated(shutterNs: Long): Boolean = shutterNs > MAX_SHUTTER_NS
+        fun isSimulated(shutterNs: Long, maxShutterNs: Long = MAX_SHUTTER_NS): Boolean = shutterNs > maxShutterNs
 
         /** [maxBoost]: upper end of the camera's post-RAW boost range, null without that control. */
-        fun of(shutterNs: Long, iso: Int, maxIso: Int, maxBoost: Int?): ViewfinderExposure {
-            if (!isSimulated(shutterNs)) return ViewfinderExposure(shutterNs, iso, null)
-            val wanted = iso.toDouble() * shutterNs / MAX_SHUTTER_NS
+        fun of(shutterNs: Long, iso: Int, maxIso: Int, maxBoost: Int?, maxShutterNs: Long = MAX_SHUTTER_NS): ViewfinderExposure {
+            if (!isSimulated(shutterNs, maxShutterNs)) return ViewfinderExposure(shutterNs, iso, null)
+            val wanted = iso.toDouble() * shutterNs / maxShutterNs
             val viewIso = wanted.coerceAtMost(maxOf(maxIso, iso).toDouble()).toInt()
             val boost = maxBoost?.takeIf { it > 100 }?.let { max ->
                 (wanted / viewIso * 100).roundToInt().coerceIn(100, max)
             }
-            return ViewfinderExposure(MAX_SHUTTER_NS, viewIso, boost)
+            return ViewfinderExposure(maxShutterNs, viewIso, boost)
         }
     }
 }

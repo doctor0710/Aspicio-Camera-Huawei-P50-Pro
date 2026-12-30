@@ -177,7 +177,10 @@ data class ModeCapabilities(
                 supportsQuickTake = mode == CameraMode.PHOTO || mode == CameraMode.PORTRAIT || mode == CameraMode.VIDEO,
                 supportsBurst = mode == CameraMode.PHOTO,
                 supportsVideoSnapshot = mode == CameraMode.VIDEO && !camera2Recording,
-                supportsManualControls = staticPipeline in MANUAL_PIPELINES && !camera2Recording,
+                // Camera2 Video (hidden/lens video) honors manual exposure/focus/WB too;
+                // only Slow motion / Time lapse (high-speed sessions) stay auto 3A.
+                supportsManualControls = staticPipeline in MANUAL_PIPELINES &&
+                    !(camera2Recording && mode != CameraMode.VIDEO),
                 offersAdjustments = staticPipeline in MANUAL_PIPELINES ||
                     staticPipeline == CapturePipeline.SLOW_MO || staticPipeline == CapturePipeline.TIME_LAPSE,
                 supportsSlowMotionSpeed = mode == CameraMode.SLOW_MO,

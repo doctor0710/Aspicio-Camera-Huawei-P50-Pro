@@ -15,7 +15,8 @@ class LensRowTest {
         logical: Boolean = false,
         physical: Set<String> = emptySet(),
         fixedFocus: Boolean = false,
-    ) = LensRow.LensInfo(id, listed, backwardCompatible, logical, physical, eq, mp, fixedFocus)
+        hidden: Boolean = false,
+    ) = LensRow.LensInfo(id, listed, backwardCompatible, logical, physical, eq, mp, fixedFocus, hidden)
 
     @Test
     fun pixelStyleLogicalCameraOffersNothingExtra() {
@@ -69,7 +70,7 @@ class LensRowTest {
     fun onlyOpenableOrdinaryCamerasQualify() {
         val main = lens("0", 24f)
         val candidates = listOf(
-            lens("2", 14f, listed = false), // hidden from cameraIdList: CameraX can't open it
+            lens("2", 14f, listed = false), // unlisted and not a probed hidden lens
             lens("3", 14f, backwardCompatible = false), // depth / mono helper
             lens("4", 14f, logical = true), // another logical camera
             lens("5", null), // no focal length or sensor size
@@ -77,6 +78,24 @@ class LensRowTest {
             lens("0", 24f), // the main lens itself
         )
         assertTrue(LensRow.extraLenses(main, candidates, emptyList(), 1f).isEmpty())
+    }
+
+    @Test
+    fun p50ProHiddenLensesOfferUltrawideAndTelephotoOnly() {
+        // Huawei P50 Pro: listed 0 (main, 24mm) and 1 (front); probed 2 (13mm, 13MP),
+        // 3 (90mm, 64MP), 4 (monochrome, not BACKWARD_COMPATIBLE).
+        val main = lens("0", 24f, mp = 50f)
+        val candidates = listOf(
+            lens("2", 13f, mp = 13f, listed = false, hidden = true),
+            lens("3", 90f, mp = 64f, listed = false, hidden = true),
+            lens("4", 24f, mp = 40f, listed = false, hidden = true, backwardCompatible = false),
+            lens("5", 91f, mp = 8f, listed = false, hidden = true), // same view as 3, lower MP
+        )
+        val extras = LensRow.extraLenses(main, candidates, emptyList(), mainMinZoom = 1f)
+        assertEquals(listOf("2", "3"), extras.map { it.id })
+        assertEquals(13f / 24f, extras[0].zoom, 0.001f)
+        assertEquals(90f / 24f, extras[1].zoom, 0.001f)
+        assertTrue(extras.all { it.hidden })
     }
 
     @Test

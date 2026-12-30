@@ -1513,6 +1513,9 @@ class CameraXProvider(
                         maxBoost = c2.getCameraCharacteristic(
                             android.hardware.camera2.CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE
                         )?.upper,
+                        // Video: real shutter at any speed; photo: real up to 1 s, gain past it.
+                        maxShutterNs = if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode))
+                            ViewfinderExposure.VIDEO_MAX_SHUTTER_NS else ViewfinderExposure.PHOTO_MAX_SHUTTER_NS,
                     )
                 }
                 builder.setCaptureRequestOption(
@@ -2174,12 +2177,9 @@ class CameraXProvider(
 
         return CameraHardwareCapabilities(
             isoRange = isoRange,
-            // Cap the slider at 1s: the viewfinder only shows a slow shutter's brightness
-            // (ViewfinderExposure), but it stands still while the photo itself is exposed.
-            shutterSpeedRange = android.util.Range(
-                shutterRange.lower,
-                shutterRange.upper.coerceAtMost(1_000_000_000L).coerceAtLeast(shutterRange.lower)
-            ),
+            // Full sensor range: the user may want a long shutter (choppy/blurry beats dark).
+            // The viewfinder only shows a slow shutter's brightness (ViewfinderExposure).
+            shutterSpeedRange = shutterRange,
             minFocusDistance = minFocus,
             zoomRange = android.util.Range(minZoom, maxZoom),
             zoomPresets = presets,

@@ -36,6 +36,8 @@ class HybridCaptureEngine(
     private var currentMode: CameraMode = CameraMode.PHOTO
     private var currentPrefs: UserPreferences = UserPreferences()
     private var isFrontCamera = false
+    /** Current lens is a hidden (Camera2-only) lens: CameraX is never bound for it. */
+    private var hiddenLensActive = false
     private var slowMoActive = false
     /** An Astro session owns the camera: CameraX stays released until it finishes. Main thread. */
     private var astroActive = false
@@ -63,7 +65,19 @@ class HybridCaptureEngine(
             return
         }
         isFrontCamera = cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA
-        cameraXProvider.bindToLifecycle(lifecycleOwner, surfaceProvider, cameraSelector, meteringPointProvider)
+        val wasHidden = hiddenLensActive
+        hiddenLensActive = LensSelectors.isHidden(cameraSelector)
+        // Release a hidden lens's preview session before CameraX rebinds the main camera,
+        // and drop CameraX's stale bound Preview: reusing it leaves the PreviewView at a
+        // stopped stream (held frame over a working ImageCapture) until a mode switch.
+        if (wasHidden && !hiddenLensActive) {
+            camera2Provider.stopHiddenPreview()
+            cameraXProvider.unbind()
+        }
+        if (!hiddenLensActive) {
+            cameraXProvider.bindToLifecycle(lifecycleOwner, surfaceProvider, cameraSelector, meteringPointProvider)
+        }
+        // Camera2Provider starts the hidden-lens preview itself when hiddenLensActive.
         camera2Provider.bindToLifecycle(lifecycleOwner, surfaceProvider, cameraSelector, meteringPointProvider)
     }
 
@@ -79,7 +93,22 @@ class HybridCaptureEngine(
         camera2Provider.applySettings(prefs)
     }
 
+    /** Restores the viewfinder after a Camera2 capture: hidden lenses restart their preview. */
+    private fun restorePreview() {
+        if (hiddenLensActive) camera2Provider.restoreHiddenPreview() else cameraXProvider.restore()
+    }
+
     override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+        // Hidden lenses: no CameraX at all — close the preview, shoot through Camera2,
+        // then restart the hidden preview (brief blink, Phase 3 v1).
+        if (hiddenLensActive) {
+            camera2Provider.stopHiddenPreview()
+            camera2Provider.capturePhoto(
+                { uri -> onMain { restorePreview(); onSuccess(uri) } },
+                { error -> onMain { restorePreview(); onError(error) } },
+            )
+            return
+        }
         val saved = withUnderwaterFallback(onSuccess)
         if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) {
             onError(Exception("Use the record button in video modes."))
@@ -101,13 +130,13 @@ class HybridCaptureEngine(
         }
         val done: (String) -> Unit = { uri ->
             onMain {
-                cameraXProvider.restore()
+                restorePreview()
                 saved(uri)
             }
         }
         val failed: (Exception) -> Unit = { error ->
             onMain {
-                cameraXProvider.restore()
+                restorePreview()
                 onError(error)
             }
         }
@@ -193,7 +222,7 @@ class HybridCaptureEngine(
             onCaptured = { merger, photo ->
                 onMain {
                     zoomBurstFailures = 0
-                    cameraXProvider.restore()
+                    restorePreview()
                     cameraXProvider.finishZoomBurst(merger, photo, shot, onSuccess, onError)
                 }
             },
@@ -201,7 +230,7 @@ class HybridCaptureEngine(
                 onMain {
                     zoomBurstFailures++
                     android.util.Log.w("HybridCaptureEngine", "Zoom burst failed ($zoomBurstFailures); taking one photo", error)
-                    cameraXProvider.restore()
+                    restorePreview()
                     cameraXProvider.capturePhoto(onSuccess, onError)
                 }
             },
@@ -228,6 +257,7 @@ class HybridCaptureEngine(
         camera2Provider.unbind()
         slowMoActive = false
         astroActive = false
+        hiddenLensActive = false
         pendingBind = null
     }
 
@@ -247,7 +277,7 @@ class HybridCaptureEngine(
                     astroActive = false
                     val bind = pendingBind
                     pendingBind = null
-                    if (bind != null) bind() else cameraXProvider.restore()
+                    if (bind != null) bind() else restorePreview()
                 }
                 onEvent(event)
             }
@@ -260,23 +290,24 @@ class HybridCaptureEngine(
 
     override fun getRearLenses(): List<com.fearmikey.camera.domain.model.RearLens> = camera2Provider.getRearLenses()
 
-    override val videoNeedsCamera2: Boolean get() = cameraXProvider.videoNeedsCamera2
+    override val videoNeedsCamera2: Boolean get() = hiddenLensActive || cameraXProvider.videoNeedsCamera2
 
     override fun startSlowMoVideo(onSuccess: () -> Unit, onError: (Exception) -> Unit) {
         // Plain video also records through Camera2 on a lens CameraX has no recorder profiles for.
-        val lensVideo = currentMode == CameraMode.VIDEO && cameraXProvider.videoNeedsCamera2
+        val lensVideo = currentMode == CameraMode.VIDEO && (hiddenLensActive || cameraXProvider.videoNeedsCamera2)
         if (!com.fearmikey.camera.domain.model.CameraModes.isCamera2Video(currentMode) && !lensVideo) {
             cameraXProvider.startSlowMoVideo(onSuccess, onError)
             return
         }
         cameraXProvider.unbind()
+        if (hiddenLensActive) camera2Provider.stopHiddenPreview()
         slowMoActive = true
         camera2Provider.startSlowMoVideo(
             onSuccess = { onMain(onSuccess) },
             onError = { error ->
                 onMain {
                     slowMoActive = false
-                    cameraXProvider.restore()
+                    restorePreview()
                     onError(error)
                 }
             }
@@ -294,13 +325,13 @@ class HybridCaptureEngine(
         camera2Provider.stopSlowMoVideo(
             onSuccess = { uri ->
                 onMain {
-                    cameraXProvider.restore()
+                    restorePreview()
                     onSuccess(uri)
                 }
             },
             onError = { error ->
                 onMain {
-                    cameraXProvider.restore()
+                    restorePreview()
                     onError(error)
                 }
             },
@@ -345,6 +376,8 @@ class HybridCaptureEngine(
     override fun underwaterInCamera(): Boolean = cameraXProvider.underwaterInCamera()
 
     override fun getCapabilities(): CameraHardwareCapabilities? {
+        // Hidden lenses have no CameraX: Camera2 is the only source.
+        if (hiddenLensActive) return camera2Provider.getCapabilities()
         // CameraX provides live zoom state; Camera2 is a static fallback.
         return cameraXProvider.getCapabilities() ?: camera2Provider.getCapabilities()
     }

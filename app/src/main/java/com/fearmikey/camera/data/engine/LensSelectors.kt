@@ -21,6 +21,8 @@ object LensSelectors {
     private val byId = ConcurrentHashMap<String, CameraSelector>()
     private val ids = ConcurrentHashMap<CameraSelector, String>()
     private val labelScales = ConcurrentHashMap<String, Float>()
+    /** Ids probed numerically but absent from CameraManager.cameraIdList: CameraX cannot open them. */
+    private val hiddenIds = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * Selector for lens [id]. [labelScale] is its field of view relative to the main lens
@@ -43,4 +45,12 @@ object LensSelectors {
 
     /** Zoom label scale of a lens selected with [forId]; null for the default selectors. */
     fun labelScaleOf(selector: CameraSelector?): Float? = idOf(selector)?.let { labelScales[it] }
+
+    /** Marks [id] as hidden (probed, not listed) or clears the mark. */
+    fun markHidden(id: String, hidden: Boolean) {
+        if (hidden) hiddenIds.add(id) else hiddenIds.remove(id)
+    }
+
+    /** True when [selector] is a [forId] selector for a hidden (Camera2-only) lens. */
+    fun isHidden(selector: CameraSelector?): Boolean = idOf(selector)?.let { it in hiddenIds } ?: false
 }

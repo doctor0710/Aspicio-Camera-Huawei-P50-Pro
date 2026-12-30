@@ -54,6 +54,30 @@ class ViewfinderExposureTest {
     }
 
     @Test
+    fun photoCapShowsTheRealShutterUpToOneSecond() {
+        // 1/2 s at ISO 100: shown as set (the old 1/30 s cap would have raised gain instead).
+        val view = ViewfinderExposure.of(500_000_000L, 100, maxIso = 6400, maxBoost = 3199,
+            maxShutterNs = ViewfinderExposure.PHOTO_MAX_SHUTTER_NS)
+        assertEquals(500_000_000L, view.shutterNs)
+        assertEquals(100, view.iso)
+        assertEquals(null, view.boost)
+        // Past 1 s the gain simulation still applies, at the 1 s cap.
+        assertEquals(ViewfinderExposure.PHOTO_MAX_SHUTTER_NS,
+            ViewfinderExposure.of(2_000_000_000L, 100, maxIso = 6400, maxBoost = 3199,
+                maxShutterNs = ViewfinderExposure.PHOTO_MAX_SHUTTER_NS).shutterNs)
+    }
+
+    @Test
+    fun videoHasNoShutterLimit() {
+        // A 2 s shutter takes 2 seconds to show in Video mode, at the set ISO.
+        val view = ViewfinderExposure.of(2_000_000_000L, 100, maxIso = 6400, maxBoost = 3199,
+            maxShutterNs = ViewfinderExposure.VIDEO_MAX_SHUTTER_NS)
+        assertEquals(2_000_000_000L, view.shutterNs)
+        assertEquals(100, view.iso)
+        assertEquals(null, view.boost)
+    }
+
+    @Test
     fun isoNeverDropsBelowTheSetValue() {
         // A reported range below the set ISO must not darken the viewfinder.
         val view = ViewfinderExposure.of(66_666_666L, 3200, maxIso = 1600, maxBoost = null)

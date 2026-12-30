@@ -204,8 +204,9 @@ class ModeCapabilitiesTest {
         assertEquals(CapturePipeline.VIDEO, camera2.pipeline)
         assertFalse(camera2.supportsVideoSnapshot)
         assertFalse(camera2.supportsZoomWhileRecording)
-        assertFalse(camera2.supportsManualControls)
-        assertTrue(camera2.offersAdjustments) // exposure compensation still applies
+        // Camera2 Video honors manual exposure/focus/WB (clamped to the frame rate).
+        assertTrue(camera2.supportsManualControls)
+        assertTrue(camera2.offersAdjustments)
         assertTrue(camera2.showsVideoQualitySettings)
         // Only Video is affected: photo modes on that lens keep everything.
         val photo = ModeCapabilities.forMode(CameraMode.PHOTO, false, UserPreferences(), videoViaCamera2 = true)

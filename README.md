@@ -80,7 +80,7 @@ The full spec sheet for each mode is below.
 - **Video** with audio, pause/resume and snapshots. **QuickTake**: long-press the shutter in Photo mode.
 - **Burst**: in Photo mode, press the shutter and slide left; photos are taken until you let go (up to 50).
 - **Slow motion** on devices with constrained high-speed capture: 1/4x (120 fps) or 1/8x (240 fps) where supported, with a live viewfinder while recording; files play back in slow motion in any player.
-- **Manual controls**: a tool row with exposure compensation, ISO and shutter (logarithmic dials), manual focus and white-balance presets; each tool opens a sliding tick dial above the shutter. Applied live without restarting the camera; shutter speeds slower than 1/30 s keep the viewfinder smooth and show their brightness, and only the photo uses the long exposure.
+- **Manual controls**: a tool row with exposure compensation, ISO and shutter (logarithmic dials), manual focus and white-balance presets; each tool opens a sliding tick dial above the shutter. Applied live without restarting the camera, on every sensor (including hidden ones), with each sensor's own ISO/shutter ranges. The shutter range is the sensor's full range (no 1 s cap). The viewfinder shows the real shutter up to 1 s in Photo modes (past that it shows the brightness as gain) and at any speed in Video modes (a 2 s shutter takes 2 seconds to show); recordings apply the set shutter too, even past one frame, so a long shutter makes the clip choppy rather than dark.
 - **Tap to focus**: tap the viewfinder to focus and expose for that spot; a small marker shows the focus is held until you turn the camera away. If nothing sharp is found, the spot is still used for exposure and autofocus carries on.
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
@@ -93,7 +93,7 @@ The full spec sheet for each mode is below.
 - **RAW + JPEG** (DNG) capture.
 - **Ultra HDR** photos (JPEG with a gain map, Android 14+) in Photo mode, and **Rich color** (Display P3) for HDR, Night, Long exposure and RAW + JPEG photos where the camera offers them.
 - **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (two small on-device networks, MediaPipe's palm detector and hand landmark model run with ONNX Runtime, so peace signs, pointing fingers and thumbs-up don't start it; no network access).
-- Lens switching for ultra wide and telephoto lenses that some phones (some Xiaomi, Poco, Motorola, older Samsung) list outside the default camera, including video on them.
+- Lens switching for ultra wide and telephoto lenses that some phones (some Xiaomi, Poco, Motorola, older Samsung) list outside the default camera, including video on them. **Hidden lenses** (Huawei P50 Pro: ultrawide, telephoto and monochrome ids absent from `CameraManager.getCameraIdList()`) are probed by numeric id through characteristics only and run Camera2-only — preview, photos and video — with the same manual controls and zoom handling as listed lenses.
 - Zoom buttons that match the phone's actual lenses and end at twice the longest one (e.g. .5 / 1x / 2x / 5x / 10x), with smooth glides between them. Pinch goes further: Photo zooms past the camera's own limit up to 100x (a 30x camera reaches 100x, a 10x camera 33x) by cropping the viewfinder and the photo; Zoom Enhance then works on that crop.
 - Grid overlays (3×3, 4×4, golden ratio), horizon leveler (landscape) and top-down leveler, pinch to zoom with live zoom readout, double-tap to switch camera, volume-key shutter, one-tap flash Auto Night / Auto flash / On / Off.
 - Face, hand and code boxes that follow their subject frame by frame (using the camera's own face detection where available).
@@ -113,7 +113,7 @@ The full spec sheet for each mode is below.
 
 Compose UI -> `CameraViewModel` (StateFlow) -> `HybridCaptureEngine`, which routes to:
 - `CameraXProvider`: preview, standard/binned/portrait photos, video, panorama, palm-timer analysis.
-- `Camera2Provider`: Night, HDR, RAW and slow motion. CameraX is released for these and restored afterwards.
+- `Camera2Provider`: Night, HDR, RAW, slow motion, and hidden-lens preview/photos/video (CameraX is released for these and restored afterwards; leaving a hidden lens synchronously releases its preview session and unbinds CameraX before the main camera rebinds).
 
 Native code (`app/src/main/cpp`) uses OpenCV from the official Maven Central AAR via prefab, and ONNX Runtime from its official Maven Central AAR (unpacked by the Gradle build, which has no prefab module for it). The models (`app/src/main/assets/models/`, see `NOTICE.txt` there): Portrait's segmentation is run by OpenCV's DNN module, its depth estimate, Zoom Enhance's upscaler and the palm timer's palm detector and hand landmark model by ONNX Runtime. `tools/zoom-enhance` rebuilds the upscaler's ONNX file from the official Real-ESRGAN weights, `tools/palm-detector` and `tools/hand-landmark` the palm timer's from MediaPipe's official TFLite files.
 
