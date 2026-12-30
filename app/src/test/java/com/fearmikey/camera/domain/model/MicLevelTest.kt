@@ -77,7 +77,7 @@ class MicLevelTest {
     @Test
     fun gainIsWhatTheSliderSays() {
         val input = sine(0.5, -20.0)
-        for (db in listOf(-15, -6, 6, 10)) {
+        for (db in listOf(-15, -6, 6, 10, 18)) {
             assertEquals("$db dB", db.toDouble(), gainDb(input, MicGain(rate, 1, db).run(input)), 0.05)
         }
     }
@@ -97,7 +97,7 @@ class MicLevelTest {
             sine(1.0, 0.0), sine(1.0, 0.0, hz = 40.0), sine(1.0, 0.0, hz = 9000.0), bursts, speech(2.0, 0.0),
             ShortArray(5000) { if (it % 2 == 0) Short.MIN_VALUE else Short.MAX_VALUE },
         )
-        for (input in inputs) for (db in listOf(1, 6, 10)) for (sizes in listOf(listOf(1024), listOf(1), listOf(480, 17, 2048))) {
+        for (input in inputs) for (db in listOf(1, 6, 10, 20)) for (sizes in listOf(listOf(1024), listOf(1), listOf(480, 17, 2048))) {
             val out = MicGain(rate, 1, db).run(input, sizes)
             assertTrue(peak(out) <= MicGain.CEILING)
             for (i in input.indices) assertTrue("sample $i changed sign", input[i] * out[i] >= 0)
@@ -107,9 +107,9 @@ class MicLevelTest {
     @Test
     fun theLimiterTurnsDownInsteadOfCuttingPeaksOff() {
         // Cut off, a boosted full-scale sine would be nearly a square wave (rms = peak); limited it stays a sine.
-        for (hz in listOf(100.0, 440.0, 3000.0)) {
-            val out = MicGain(rate, 1, 10).run(sine(1.0, 0.0, hz)).copyOfRange(rate / 2, rate)
-            assertEquals("$hz Hz", 1 / sqrt(2.0), rms(out) / peak(out), 0.02)
+        for (hz in listOf(100.0, 440.0, 3000.0)) for (db in listOf(10, 20)) {
+            val out = MicGain(rate, 1, db).run(sine(1.0, 0.0, hz)).copyOfRange(rate / 2, rate)
+            assertEquals("$hz Hz, $db dB", 1 / sqrt(2.0), rms(out) / peak(out), 0.02)
         }
     }
 
@@ -175,10 +175,18 @@ class MicLevelTest {
     }
 
     @Test
+    fun theLargestBoostSuitsAQuietMicAndWarnsWithANormalOne() {
+        val quiet = speech(6.0, -22.0)
+        assertEquals(20.0, gainDb(quiet, MicGain(rate, 1, MicLevel.MAX_DB).run(quiet)), 0.1)
+        assertEquals(emptySet<SoundWarning>(), warnings(MicLevel.MAX_DB, quiet))
+        assertEquals(setOf(SoundWarning.LEVEL_TOO_HIGH), warnings(MicLevel.MAX_DB, speech(6.0, -3.0)))
+    }
+
+    @Test
     fun aClippedInputWarnsAboutTheMicAtEveryLevel() {
         val clipped = sine(1.0, 0.0).also { s -> for (i in s.indices) s[i] = (s[i] * 3).coerceIn(-32768, 32767).toShort() }
         // Also with a boost, where the level is too high as well: lowering it doesn't repair the input.
-        for (db in listOf(-15, 0, 10)) assertEquals("$db dB", SoundWarning.INPUT_CLIPPED, MicGain(rate, 1, db).also { it.run(clipped) }.warning)
+        for (db in listOf(-15, 0, 10, 20)) assertEquals("$db dB", SoundWarning.INPUT_CLIPPED, MicGain(rate, 1, db).also { it.run(clipped) }.warning)
         assertEquals(setOf(SoundWarning.INPUT_CLIPPED), warnings(0, clipped))
     }
 
@@ -215,7 +223,7 @@ class MicLevelTest {
         assertNotNull(MicLevel.hint(1))
         assertNull(MicLevel.hint(0))
         assertNull(MicLevel.hint(-5))
-        assertEquals(10, MicLevel.clamp(99))
+        assertEquals(20, MicLevel.clamp(99))
         assertEquals(-15, MicLevel.clamp(-99))
     }
 }
