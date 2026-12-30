@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 - Page Scan finds pages better: a hard shadow across the page or a turned page no longer pulls a corner away, smaller pages (from about 4% of the picture) are found, and dark things such as a black keyboard are no longer taken for a page. When it isn't sure about the outline, it opens the corner editor so you can check it before the page is flattened.
 - The setup now asks for notifications together with the camera and microphone (Android 13 and up), so the quiet What's new notification after an update is on unless you decline. If you have already done the setup, turn it on in Settings > Advanced > What's new notifications.
 
+### Fixed
+
+- Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
+
 ## [1.7.0] - 2026-12-29
 
 ### Added

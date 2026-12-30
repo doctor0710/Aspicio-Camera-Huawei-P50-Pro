@@ -603,6 +603,7 @@ fun CameraScreen(
                     pipelineUsesCamera2 = uiState.capturePipeline?.usesCamera2 == true,
                     recording = uiState.isRecording,
                     camera2VideoMode = CameraModes.isCamera2Video(uiState.currentMode),
+                    astroSession = uiState.astroSession != null,
                 ),
                 onViewfinderStalled = { viewModel.restartViewfinder() },
                 deliveredFrames = viewModel::deliveredFrames,
