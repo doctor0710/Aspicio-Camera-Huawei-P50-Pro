@@ -79,6 +79,25 @@ object VideoStreamPolicy {
         return Choice(wanted, "$label: $wanted")
     }
 
+    /** The rate CameraX's recorder has to be told ([recorderFps]); null = it needs none. */
+    fun recorderFpsWanted(requestedFps: Int?): Int? = requestedFps?.takeIf { it > AUTO_FPS }
+
+    /**
+     * The fixed rate to give CameraX's VideoCapture, or null to leave it out. Without one CameraX
+     * sets the encoder up for 30 fps, bit rate included, so each frame of a 60 fps clip gets half
+     * the bits. With one it also looks for stream sizes that reach the rate, and would make the
+     * snapshot, the viewfinder or the video itself smaller. So only when the camera lists the
+     * rate and every stream reaches it at the size it has anyway ([minFrameDurationsNs]; null or
+     * 0 = unknown, counts as no).
+     */
+    fun recorderFps(available: List<FpsRange>, requestedFps: Int?, minFrameDurationsNs: List<Long?>): Int? {
+        val fps = recorderFpsWanted(requestedFps) ?: return null
+        if (FpsRange(fps, fps) !in available) return null
+        // Rounded like CameraX does it, stricter than [streamsAllow].
+        val reached = minFrameDurationsNs.all { it != null && it > 0L && (1_000_000_000.0 / it + 0.5).toInt() >= fps }
+        return fps.takeIf { reached }
+    }
+
     /** CameraX recorder qualities, highest first (Quality.UHD/FHD/HD/SD). */
     enum class RecorderQuality { UHD, FHD, HD, SD }
 
@@ -106,11 +125,53 @@ object VideoStreamPolicy {
     fun previewTarget(video: Boolean): Pair<Int, Int> = if (video) 1280 to 720 else 1920 to 1080
 
     /**
+     * The size [previewTarget] leads to in Video for the camera's [available] viewfinder sizes, in
+     * the chosen shape: the smallest one at least that large, else the largest. CameraX gives a
+     * viewfinder no more than 1080p's pixels here. Null = none in that shape.
+     */
+    fun previewSize(available: List<Pair<Int, Int>>, aspectRatio: AspectRatio): Pair<Int, Int>? {
+        val (minW, minH) = previewTarget(video = true)
+        val (a, b) = if (aspectRatio == AspectRatio.RATIO_16_9) 16 to 9 else 4 to 3
+        val (enough, smaller) = available.filter { (w, h) -> w * b == h * a && w * h <= 1920 * 1080 }
+            .partition { (w, h) -> w >= minW && h >= minH }
+        return enough.minByOrNull { (w, h) -> w * h } ?: smaller.maxByOrNull { (w, h) -> w * h }
+    }
+
+    /**
+     * The viewfinder's shape in Video. Some cameras run 60 fps only on 16:9 sizes (Pixel 10 Pro XL:
+     * every 4:3 one needs 33 ms per frame), and one slow stream holds the whole camera at 30. So at
+     * 60 fps a [chosen] shape that can't reach it becomes 16:9, the video's own, where that and the
+     * recorder ([recorderNs]) can. [viewfinder] are the camera's viewfinder sizes.
+     */
+    fun videoViewfinderShape(
+        chosen: AspectRatio, requestedFps: Int?, viewfinder: List<LensVideoStream>, recorderNs: Long?,
+    ): AspectRatio {
+        val fps = recorderFpsWanted(requestedFps) ?: return chosen
+        fun reaches(shape: AspectRatio): Boolean {
+            val size = previewSize(viewfinder.map { it.width to it.height }, shape) ?: return false
+            val ns = viewfinder.first { it.width == size.first && it.height == size.second }.minFrameDurationNs
+            return ns > 0L && streamsAllow(fps, ns)
+        }
+        if (reaches(chosen) || !streamsAllow(fps, recorderNs)) return chosen
+        return if (reaches(AspectRatio.RATIO_16_9)) AspectRatio.RATIO_16_9 else chosen
+    }
+
+    /**
      * Landscape size the video modes' ImageCapture (snapshot while recording) aims for: the
      * video's own 16:9 size, so a snapshot matches the clip and the session stays light.
      */
     fun snapshotTarget(resolution: VideoResolution): Pair<Int, Int> = when (resolution) {
         VideoResolution.RES_4K -> 3840 to 2160
         VideoResolution.RES_1080P -> 1920 to 1080
+    }
+
+    /**
+     * The size [snapshotTarget] leads to for the camera's [available] JPEG sizes: the next
+     * smaller 16:9 one, else the next larger.
+     */
+    fun snapshotSize(available: List<Pair<Int, Int>>, resolution: VideoResolution): Pair<Int, Int>? {
+        val target = snapshotTarget(resolution)
+        val (smaller, larger) = available.filter { (w, h) -> w * 9 == h * 16 }.partition { it.first <= target.first }
+        return smaller.maxByOrNull { it.first } ?: larger.minByOrNull { it.first }
     }
 }

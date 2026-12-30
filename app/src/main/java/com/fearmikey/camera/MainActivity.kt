@@ -502,6 +502,7 @@ fun CameraScreen(
 
     // Live code outlines are mapped onto this view (see CodeOutlineOverlay).
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    val wideVideoViewfinder by viewModel.wideVideoViewfinder.collectAsState()
     // Underwater mode on a camera that can't apply it: a tinted viewfinder (the photo is corrected after saving).
     val underwaterTint by viewModel.underwaterPreviewTint.collectAsState()
     LaunchedEffect(previewView, underwaterTint) {
@@ -612,7 +613,11 @@ fun CameraScreen(
                 onViewfinderStalled = { viewModel.restartViewfinder() },
                 deliveredFrames = viewModel::deliveredFrames,
                 cameraBusy = uiState.isRecording || uiState.isProcessing || uiState.isPanoramaCapturing || uiState.astroSession != null,
-                aspectRatio = uiState.userPreferences.aspectRatio,
+                // At 60 fps the frame takes the video's shape where the stream does; a 4:3 one would
+                // hide the ends of what is recorded.
+                aspectRatio = uiState.userPreferences.aspectRatio.let {
+                    if (it == DomainAspectRatio.RATIO_4_3 && wideVideoViewfinder) DomainAspectRatio.RATIO_16_9 else it
+                },
                 // The flow's value, not the Compose state: it is current even between frames, so
                 // several pinch events in one frame each build on the previous one.
                 zoomLevel = { viewModel.pinchZoomBase },

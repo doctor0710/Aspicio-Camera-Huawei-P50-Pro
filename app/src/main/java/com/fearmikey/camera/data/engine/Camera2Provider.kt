@@ -112,6 +112,9 @@ class Camera2Provider(
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
 
+    /** Never: the viewfinder in Video is CameraX's. */
+    override val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     private var backgroundThread: HandlerThread? = null
     private var backgroundHandler: Handler? = null
 

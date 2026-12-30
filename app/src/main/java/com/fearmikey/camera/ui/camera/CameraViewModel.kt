@@ -626,6 +626,9 @@ class CameraViewModel(
     /** See [CaptureEngine.recordingCrop]. */
     val recordingCrop: StateFlow<Float> = captureEngine.recordingCrop
 
+    /** See [CaptureEngine.wideVideoViewfinder]. */
+    val wideVideoViewfinder: StateFlow<Boolean> = captureEngine.wideVideoViewfinder
+
     /** See [CaptureEngine.soundWarning]. */
     val soundWarning: StateFlow<com.fearmikey.camera.domain.model.SoundWarning> = captureEngine.soundWarning
 

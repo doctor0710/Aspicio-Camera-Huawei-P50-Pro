@@ -79,6 +79,9 @@ interface CaptureEngine {
      */
     val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> get() = NO_CROP
 
+    /** Video at 60 fps shows a 16:9 viewfinder although another shape is chosen (VideoStreamPolicy.videoViewfinderShape). */
+    val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean>
+
     /** Whether the running recording's sound is too loud, and why. Camera2 recordings can't tell (always NONE). */
     val soundWarning: kotlinx.coroutines.flow.StateFlow<com.fearmikey.camera.domain.model.SoundWarning> get() = NO_WARNING
     fun pauseVideo()
