@@ -117,6 +117,32 @@ class VideoStreamPolicyTest {
     }
 
     @Test
+    fun sixtyFpsIsOfferedOnlyWhereTheCameraRecordsIt() {
+        val fhd = LensVideoStream(1920, 1080, 16_666_666L)
+        val slow4k = LensVideoStream(3840, 2160, 33_333_333L)
+        assertEquals(setOf(VideoResolution.RES_1080P), VideoStreamPolicy.fps60Resolutions(pixelLike, listOf(slow4k, fhd)))
+        assertEquals(
+            VideoResolution.entries.toSet(),
+            VideoStreamPolicy.fps60Resolutions(pixelLike, listOf(LensVideoStream(3840, 2160, 16_666_666L), fhd)),
+        )
+        // The Fairphone of issue #76: nothing above 30, even if a size were fast enough.
+        val fairphone = listOf(FpsRange(12, 30), FpsRange(30, 30))
+        assertEquals(emptySet<VideoResolution>(), VideoStreamPolicy.fps60Resolutions(fairphone, listOf(fhd)))
+    }
+
+    @Test
+    fun aStored60ShowsAs30WhereItIsNotOffered() {
+        assertEquals(listOf(VideoFrameRate.AUTO, VideoFrameRate.FPS_30), VideoStreamPolicy.frameRates(offers60 = false))
+        assertEquals(VideoFrameRate.entries, VideoStreamPolicy.frameRates(offers60 = true))
+        assertEquals(VideoFrameRate.FPS_30, VideoStreamPolicy.shownFrameRate(VideoFrameRate.FPS_60, offers60 = false))
+        assertEquals(VideoFrameRate.FPS_60, VideoStreamPolicy.shownFrameRate(VideoFrameRate.FPS_60, offers60 = true))
+        assertEquals(VideoFrameRate.AUTO, VideoStreamPolicy.shownFrameRate(VideoFrameRate.AUTO, offers60 = false))
+        // Unknown support doesn't take the choice away.
+        assertEquals(true, VideoStreamPolicy.offers60(null, VideoResolution.RES_4K))
+        assertEquals(false, VideoStreamPolicy.offers60(setOf(VideoResolution.RES_1080P), VideoResolution.RES_4K))
+    }
+
+    @Test
     fun recorderQualityFollowsTheQualitySelectorFallbacks() {
         val all = RecorderQuality.entries
         assertEquals(RecorderQuality.UHD, VideoStreamPolicy.recorderQuality(VideoResolution.RES_4K, all))

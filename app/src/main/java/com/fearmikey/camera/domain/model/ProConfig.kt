@@ -77,4 +77,6 @@ data class CameraHardwareCapabilities(
     val exposureStep: Float = 0f,
     /** True when the camera supports manual sensor control (manual ISO/shutter). */
     val supportsManualSensor: Boolean = false,
+    /** Video resolutions this camera offers 60 fps at; null = unknown. */
+    val fps60Resolutions: Set<VideoResolution>? = null,
 )
