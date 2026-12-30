@@ -406,7 +406,7 @@ class CameraXProvider(
                 owner = owner,
                 surfaceProvider = surfaceProvider,
                 selector = selector,
-                aspectRatio = viewfinderShape(selector),
+                aspectRatio = VideoStreamPolicy.viewfinderShape(currentMode, currentPrefs.aspectRatio),
                 macro = currentPrefs.macroFocus == com.fearmikey.camera.domain.model.MacroMode.ON &&
                     selector != CameraSelector.DEFAULT_FRONT_CAMERA,
                 facePriority = currentMode == CameraMode.PORTRAIT && supportsFacePriority(),
@@ -443,31 +443,6 @@ class CameraXProvider(
 
     private fun showShape(spec: BindingSpec) {
         _wideVideoViewfinder.value = spec.preview.aspectRatio != currentPrefs.aspectRatio
-    }
-
-    /** The chosen shape, except in Video at 60 fps where the camera needs 16:9 ([VideoStreamPolicy.videoViewfinderShape]). */
-    private fun viewfinderShape(selector: CameraSelector): DomainAspectRatio {
-        val chosen = currentPrefs.aspectRatio
-        val fps = currentPrefs.videoFrameRate.fps
-        if (currentMode != CameraMode.VIDEO || VideoStreamPolicy.recorderFpsWanted(fps) == null) return chosen
-        return try {
-            val info = cameraProvider?.getCameraInfo(selector) ?: return chosen
-            val map = streamMap(info) ?: return chosen
-            val viewfinder = android.graphics.SurfaceTexture::class.java
-            val sizes = map.getOutputSizes(viewfinder).orEmpty().map {
-                com.fearmikey.camera.domain.model.LensVideoStream(it.width, it.height, map.getOutputMinFrameDuration(viewfinder, it))
-            }
-            val recorderNs = minFrameNs(
-                map, android.media.MediaRecorder::class.java,
-                recorderSize(info, currentPrefs.videoResolution, androidx.camera.core.DynamicRange.SDR),
-            )
-            VideoStreamPolicy.videoViewfinderShape(chosen, fps, sizes, recorderNs).also {
-                if (it != chosen) Log.i(TAG, "Viewfinder: $it instead of $chosen, which this camera can't run at $fps fps")
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Viewfinder shape for $fps fps unknown: ${e.message}")
-            chosen
-        }
     }
 
     /** Sound is on, and [ExternalMics] would record it with an external mic. */

@@ -98,23 +98,13 @@ class VideoStreamPolicyTest {
     }
 
     @Test
-    fun at60TheViewfinderTurns16By9WhereOnlyThatReachesIt() {
-        // Pixel 10 Pro XL, main camera.
-        val pixel = listOf(
-            LensVideoStream(1920, 1440, 33_333_333), LensVideoStream(1920, 1080, 16_666_666),
-            LensVideoStream(1280, 960, 33_333_333), LensVideoStream(1280, 720, 16_666_666),
-        )
-        fun shape(chosen: AspectRatio, fps: Int?, sizes: List<LensVideoStream> = pixel, recorderNs: Long? = 16_666_666) =
-            VideoStreamPolicy.videoViewfinderShape(chosen, fps, sizes, recorderNs)
-        assertEquals(AspectRatio.RATIO_16_9, shape(AspectRatio.RATIO_4_3, 60))
-        assertEquals(AspectRatio.RATIO_16_9, shape(AspectRatio.RATIO_FULL, 60))
-        // 30 and Auto keep the chosen shape, as does a camera that does 4:3 at 60.
-        assertEquals(AspectRatio.RATIO_4_3, shape(AspectRatio.RATIO_4_3, 30))
-        assertEquals(AspectRatio.RATIO_4_3, shape(AspectRatio.RATIO_4_3, null))
-        assertEquals(AspectRatio.RATIO_4_3, shape(AspectRatio.RATIO_4_3, 60, pixel.map { it.copy(minFrameDurationNs = 16_666_666) }))
-        // No gain: nothing here does 60, or the recorder doesn't.
-        assertEquals(AspectRatio.RATIO_4_3, shape(AspectRatio.RATIO_4_3, 60, pixel.map { it.copy(minFrameDurationNs = 33_333_333) }))
-        assertEquals(AspectRatio.RATIO_4_3, shape(AspectRatio.RATIO_4_3, 60, recorderNs = 33_333_333))
+    fun theVideoModesShowA16By9ViewfinderAndPhotosTheChosenOne() {
+        for (chosen in AspectRatio.entries) {
+            for (mode in CameraMode.entries) {
+                val video = mode == CameraMode.VIDEO || mode == CameraMode.SLOW_MO || mode == CameraMode.TIME_LAPSE
+                assertEquals("$mode", if (video) AspectRatio.RATIO_16_9 else chosen, VideoStreamPolicy.viewfinderShape(mode, chosen))
+            }
+        }
     }
 
     @Test

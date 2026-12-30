@@ -613,8 +613,8 @@ fun CameraScreen(
                 onViewfinderStalled = { viewModel.restartViewfinder() },
                 deliveredFrames = viewModel::deliveredFrames,
                 cameraBusy = uiState.isRecording || uiState.isProcessing || uiState.isPanoramaCapturing || uiState.astroSession != null,
-                // At 60 fps the frame takes the video's shape where the stream does; a 4:3 one would
-                // hide the ends of what is recorded.
+                // In the video modes the frame takes the video's shape when the stream does; a 4:3 one
+                // would hide the ends of what is recorded.
                 aspectRatio = uiState.userPreferences.aspectRatio.let {
                     if (it == DomainAspectRatio.RATIO_4_3 && wideVideoViewfinder) DomainAspectRatio.RATIO_16_9 else it
                 },

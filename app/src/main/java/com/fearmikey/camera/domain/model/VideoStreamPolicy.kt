@@ -138,23 +138,13 @@ object VideoStreamPolicy {
     }
 
     /**
-     * The viewfinder's shape in Video. Some cameras run 60 fps only on 16:9 sizes (Pixel 10 Pro XL:
-     * every 4:3 one needs 33 ms per frame), and one slow stream holds the whole camera at 30. So at
-     * 60 fps a [chosen] shape that can't reach it becomes 16:9, the video's own, where that and the
-     * recorder ([recorderNs]) can. [viewfinder] are the camera's viewfinder sizes.
+     * The viewfinder stream's shape. Clips are always 16:9, so the video modes show that, whatever
+     * is [chosen] for photos: the viewfinder shows what is recorded and stays the same before,
+     * during and between them. Some cameras also run 60 fps only on 16:9 sizes (Pixel 10 Pro XL:
+     * every 4:3 one needs 33 ms per frame), and one slow stream holds the whole camera at 30.
      */
-    fun videoViewfinderShape(
-        chosen: AspectRatio, requestedFps: Int?, viewfinder: List<LensVideoStream>, recorderNs: Long?,
-    ): AspectRatio {
-        val fps = recorderFpsWanted(requestedFps) ?: return chosen
-        fun reaches(shape: AspectRatio): Boolean {
-            val size = previewSize(viewfinder.map { it.width to it.height }, shape) ?: return false
-            val ns = viewfinder.first { it.width == size.first && it.height == size.second }.minFrameDurationNs
-            return ns > 0L && streamsAllow(fps, ns)
-        }
-        if (reaches(chosen) || !streamsAllow(fps, recorderNs)) return chosen
-        return if (reaches(AspectRatio.RATIO_16_9)) AspectRatio.RATIO_16_9 else chosen
-    }
+    fun viewfinderShape(mode: CameraMode, chosen: AspectRatio): AspectRatio =
+        if (CameraModes.isVideo(mode)) AspectRatio.RATIO_16_9 else chosen
 
     /**
      * Landscape size the video modes' ImageCapture (snapshot while recording) aims for: the
