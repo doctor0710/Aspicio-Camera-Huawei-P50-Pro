@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -51,6 +52,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import com.fearmikey.camera.data.engine.ExternalMics
 import com.fearmikey.camera.data.engine.PhotoColorSupport
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
@@ -64,7 +66,10 @@ import com.fearmikey.camera.domain.model.FeatureSupport
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.MediaKind
+import com.fearmikey.camera.domain.model.ConnectedMics
+import com.fearmikey.camera.domain.model.MicChoice
 import com.fearmikey.camera.domain.model.MicLevel
+import com.fearmikey.camera.domain.model.MicPolicy
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.CardProblem
 import com.fearmikey.camera.domain.model.SaveFolder
@@ -116,7 +121,7 @@ enum class SettingToggle {
 private enum class SettingsDialog {
     GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
-    VIDEO_CODEC, SAVE_FOLDER, SAVE_STORAGE,
+    VIDEO_CODEC, MICROPHONE, SAVE_FOLDER, SAVE_STORAGE,
 }
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
@@ -143,6 +148,7 @@ data class SettingsActions(
     val onVideoFrameRate: (VideoFrameRate) -> Unit = {},
     val onVideoStabilization: (VideoStabilization) -> Unit = {},
     val onVideoCodec: (VideoCodec) -> Unit = {},
+    val onMicrophone: (MicChoice) -> Unit = {},
     val onMicLevel: (Int) -> Unit = {},
     val onZoomEnhanceDetail: (ZoomEnhanceDetail) -> Unit = {},
     val onZoomEnhanceDenoise: (ZoomEnhanceDenoise) -> Unit = {},
@@ -251,6 +257,7 @@ class SettingsActivity : ComponentActivity() {
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
                     onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
                     onVideoCodec = { scope.launch { repository.updateVideoCodec(it) } },
+                    onMicrophone = { scope.launch { repository.updateMicrophone(it) } },
                     onMicLevel = { scope.launch { repository.updateMicLevel(it) } },
                     onZoomEnhanceDetail = { scope.launch { repository.updateZoomEnhanceDetail(it) } },
                     onZoomEnhanceDenoise = { scope.launch { repository.updateZoomEnhanceDenoise(it) } },
@@ -381,6 +388,7 @@ fun SettingsList(
         SettingsDialog.APP_ICON -> AppIconDialog(current = appIcon, onSelect = actions.onAppIcon, onDismiss = close)
         SettingsDialog.LICENSE -> LicenseDialog(onViewFull = { actions.onOpenUrl(AppLinks.LICENSE); close() }, onDismiss = close)
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
+        SettingsDialog.MICROPHONE -> ChoiceDialog("Microphone", MicChoice.entries, prefs.microphone, { it.label }, { actions.onMicrophone(it); close() }, close, description = { it.description })
         SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", VideoCodec.entries, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
         SettingsDialog.SAVE_FOLDER -> SaveFoldersDialog(prefs.saveFolders, onMain = actions.onSaveFolder, onKind = actions.onKindSaveFolder, onDismiss = close)
         SettingsDialog.SAVE_STORAGE -> ChoiceDialog("Save to", SaveStorage.entries, prefs.saveFolders.storage, { it.label }, { actions.onSaveStorage(it); close() }, close)
@@ -463,6 +471,7 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
                 SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
+                if (prefs.recordAudio) SettingsItem(Icons.Outlined.MicExternalOn, "Microphone", MicPolicy.status(prefs.microphone, rememberConnectedMics()), onClick = { dialog = SettingsDialog.MICROPHONE })
                 if (prefs.recordAudio) MicLevelItem(prefs.micLevelDb, actions.onMicLevel)
                 SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, enabled = prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
                 SettingsItem(Icons.Outlined.Brightness4, "Optimize FPS", "At 60 fps, switch to 30 fps in low light for brighter, cleaner video, and back to 60 when there is light again (Video mode).", prefs.optimizeFps, onCheckedChange = { toggle(SettingToggle.OPTIMIZE_FPS, it) })
@@ -644,6 +653,25 @@ fun SettingsItem(
             )
         }
     }
+}
+
+/** The external microphones connected now; follows plugging in and out while shown. */
+@Composable
+private fun rememberConnectedMics(): ConnectedMics {
+    if (LocalInspectionMode.current) return ConnectedMics()
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val mics = remember { ExternalMics(context) }
+    var connected by remember { mutableStateOf(mics.connected) }
+    DisposableEffect(owner) {
+        mics.onChange = { connected = mics.connected }
+        owner.lifecycle.addObserver(mics)
+        onDispose {
+            owner.lifecycle.removeObserver(mics)
+            mics.onStop(owner)
+        }
+    }
+    return connected
 }
 
 /** "Mic level": a settings row with a slider under its text. */

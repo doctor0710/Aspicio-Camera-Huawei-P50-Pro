@@ -60,6 +60,7 @@ import com.fearmikey.camera.domain.model.LensVideo
 import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.MediaKind
+import com.fearmikey.camera.domain.model.MicUse
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightBurstGate
 import com.fearmikey.camera.domain.model.NightExposure
@@ -103,6 +104,7 @@ class Camera2Provider(
     private val context: Context,
     private val processor: ImageProcessor,
     private val mediaSaver: MediaSaver,
+    private val externalMics: ExternalMics,
     private val locationProvider: () -> Location?,
 ) : CaptureEngine {
 
@@ -2535,10 +2537,12 @@ class Camera2Provider(
         slowMoUri = video.uri // a failure below deletes the entry (abortSlowMo)
         val pfd = video.file
         slowMoPfd = pfd
+        val mic = externalMics.use(currentPrefs)
+        if (withAudio) externalMics.begin(mic)
         return MediaRecorder(context).apply {
             mediaRecorder = this
             // Sources come before the output format, encoders after it.
-            if (withAudio) setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+            if (withAudio) setAudioSource(ExternalMics.sourceFor(mic))
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setVideoEncoder(
@@ -2559,7 +2563,8 @@ class Camera2Provider(
             if (video.sizeLimit > 0) setMaxFileSize(video.sizeLimit)
             setOutputFile(pfd.fileDescriptor)
             prepare()
-            if (withAudio && currentPrefs.audioZoom) applyAudioZoom(this, chars)
+            // Steers the phone's own microphones only.
+            if (withAudio && currentPrefs.audioZoom && mic == MicUse.PHONE) applyAudioZoom(this, chars)
         }
     }
 
@@ -2833,6 +2838,7 @@ class Camera2Provider(
         recordingToken++
         mediaRecorder?.release()
         mediaRecorder = null
+        externalMics.end()
         slowMoPfd?.close()
         slowMoPfd = null
         slowMoUri?.let { deleteEntry(it) }
@@ -2864,6 +2870,7 @@ class Camera2Provider(
         }
         mediaRecorder?.release()
         mediaRecorder = null
+        externalMics.end()
         slowMoPfd?.close()
         slowMoPfd = null
         slowMoUri = null
