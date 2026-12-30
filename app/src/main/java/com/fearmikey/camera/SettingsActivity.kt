@@ -10,6 +10,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -55,6 +57,7 @@ import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
 import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
 import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
+import com.fearmikey.camera.data.repository.SdCards
 import com.fearmikey.camera.domain.model.AppIcon
 import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FeatureSupport
@@ -63,7 +66,11 @@ import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.MicLevel
 import com.fearmikey.camera.domain.model.ResolutionMode
+import com.fearmikey.camera.domain.model.CardProblem
 import com.fearmikey.camera.domain.model.SaveFolder
+import com.fearmikey.camera.domain.model.SaveStorage
+import com.fearmikey.camera.domain.model.SaveTarget
+import com.fearmikey.camera.domain.model.SdCard
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoFrameRate
@@ -109,7 +116,7 @@ enum class SettingToggle {
 private enum class SettingsDialog {
     GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
-    VIDEO_CODEC, SAVE_FOLDER,
+    VIDEO_CODEC, SAVE_FOLDER, SAVE_STORAGE,
 }
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
@@ -127,6 +134,7 @@ data class SettingsActions(
     val onSaveFolder: (SaveFolder) -> Unit = {},
     /** A folder for one kind of photo or video; null = same as the main folder. */
     val onKindSaveFolder: (MediaKind, SaveFolder?) -> Unit = { _, _ -> },
+    val onSaveStorage: (SaveStorage) -> Unit = {},
     val onGridMode: (GridMode) -> Unit = {},
     val onVolumeKeyAction: (VolumeKeyAction) -> Unit = {},
     val onPhotoResolution: (ResolutionMode) -> Unit = {},
@@ -234,6 +242,7 @@ class SettingsActivity : ComponentActivity() {
                     },
                     onSaveFolder = { scope.launch { repository.updateSaveFolder(it) } },
                     onKindSaveFolder = { kind, folder -> scope.launch { repository.updateSaveFolder(kind, folder) } },
+                    onSaveStorage = { scope.launch { repository.updateSaveStorage(it) } },
                     onGridMode = { scope.launch { repository.updateGridMode(it) } },
                     onVolumeKeyAction = { scope.launch { repository.updateVolumeKeyAction(it) } },
                     onPhotoResolution = { scope.launch { repository.updateResolution(it) } },
@@ -303,6 +312,32 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
+/** The SD card in the phone, kept up to date while it is put in or taken out. */
+@Composable
+private fun rememberSdCard(): SdCard? {
+    val context = LocalContext.current
+    var card by remember { mutableStateOf(SdCards.current(context)) }
+    DisposableEffect(context) {
+        val storage = context.getSystemService(StorageManager::class.java)
+        val callback = object : StorageManager.StorageVolumeCallback() {
+            override fun onStateChanged(volume: StorageVolume) {
+                card = SdCards.current(context)
+            }
+        }
+        runCatching { storage?.registerStorageVolumeCallback(context.mainExecutor, callback) }
+        onDispose { runCatching { storage?.unregisterStorageVolumeCallback(callback) } }
+    }
+    return card
+}
+
+private fun storageText(freeSpace: String, folder: SaveFolder, target: SaveTarget): String = when {
+    target.card != null -> "$freeSpace on the phone · Saved to ${folder.relativePath} on the SD card"
+    target.problem == CardProblem.MISSING -> "$freeSpace · No SD card: saved to ${folder.relativePath} on the phone"
+    target.problem == CardProblem.FULL -> "$freeSpace · The SD card is full: saved to ${folder.relativePath} on the phone"
+    target.problem != null -> "$freeSpace · The SD card is read-only: saved to ${folder.relativePath} on the phone"
+    else -> "$freeSpace · Saved to ${folder.relativePath}"
+}
+
 @Composable
 fun SettingsList(
     prefs: UserPreferences,
@@ -321,6 +356,9 @@ fun SettingsList(
             Formatter.formatShortFileSize(context, stat.availableBytes) + " available"
         }.getOrDefault("Unknown")
     }
+    val sdCard = rememberSdCard()
+    // Where the next photo goes, and why it isn't the chosen card.
+    val saveTarget = SaveTarget.choose(prefs.saveFolders.storage, sdCard)
 
     // Zoom Enhance's Auto detail level on this phone (memory, cores, media performance class).
     val autoDetail = remember { ZoomEnhance.autoDetail(ZoomEnhancer.deviceSpecs(context)) }
@@ -345,6 +383,7 @@ fun SettingsList(
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
         SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", VideoCodec.entries, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
         SettingsDialog.SAVE_FOLDER -> SaveFoldersDialog(prefs.saveFolders, onMain = actions.onSaveFolder, onKind = actions.onKindSaveFolder, onDismiss = close)
+        SettingsDialog.SAVE_STORAGE -> ChoiceDialog("Save to", SaveStorage.entries, prefs.saveFolders.storage, { it.label }, { actions.onSaveStorage(it); close() }, close)
         null -> Unit
     }
 
@@ -367,7 +406,16 @@ fun SettingsList(
             SettingsGroup("General") {
                 SettingsItem(Icons.Outlined.LocationOn, "Save location", "Add GPS coordinates to photos and videos. Other apps may be able to view this information.", prefs.locationTagging, onCheckedChange = { toggle(SettingToggle.LOCATION, it) })
                 SettingsItem(Icons.Outlined.MusicNote, "Camera sounds", "Shutter, timer and recording sounds", prefs.cameraSounds, onCheckedChange = { toggle(SettingToggle.CAMERA_SOUNDS, it) })
-                SettingsItem(Icons.Outlined.SdStorage, "Device storage", "$freeSpace · Saved to ${prefs.saveFolders.main.relativePath}")
+                SettingsItem(Icons.Outlined.SdStorage, "Device storage", storageText(freeSpace, prefs.saveFolders.main, saveTarget))
+                // Only with a card in the phone. Without it the row above says where files go.
+                if (sdCard != null) {
+                    val free = Formatter.formatShortFileSize(context, sdCard.freeBytes)
+                    SettingsItem(
+                        Icons.Outlined.SdCard, "Save to",
+                        "${prefs.saveFolders.storage.label} · $free free on the SD card. If the card is missing, full or can't be written to, photos and videos go to the phone.",
+                        onClick = { dialog = SettingsDialog.SAVE_STORAGE },
+                    )
+                }
                 SettingsItem(Icons.Outlined.Folder, "Save folder", "${saveFoldersSummary(prefs.saveFolders)} · for new photos and videos. The ones you already have are not moved.", onClick = { dialog = SettingsDialog.SAVE_FOLDER })
                 SettingsItem(Icons.Outlined.QrCodeScanner, "Scan QR codes & barcodes", "Outline codes in view and suggest an action (Photo mode). Also scan from an image. Decoded on-device.", prefs.scanQrCodes, onCheckedChange = { toggle(SettingToggle.SCAN_CODES, it) })
             }

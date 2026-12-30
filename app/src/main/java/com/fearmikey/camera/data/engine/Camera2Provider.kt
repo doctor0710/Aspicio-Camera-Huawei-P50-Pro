@@ -79,6 +79,7 @@ import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.VideoSizeLimitException
 import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.YuvRange
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -2381,29 +2382,16 @@ class Camera2Provider(
         return mediaSaver.saveJpeg(finished, MediaKind.PHOTO, "IMG", location).also { finished.recycle() }
     }
 
-    private fun saveJpegBytes(bytes: ByteArray): Uri? {
-        val resolver = context.contentResolver
-        val values = mediaSaver.newPhotoValues(MediaKind.PHOTO).apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        return try {
-            resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw IllegalStateException("No stream")
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-            uri
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            null
+    private fun saveJpegBytes(bytes: ByteArray): Uri? =
+        mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues("IMG")) { uri ->
+            mediaSaver.output(uri) { it.write(bytes) }
         }
-    }
 
     private fun saveDng(chars: CameraCharacteristics, image: Image, result: TotalCaptureResult, rotation: Int, location: Location?) {
-        val resolver = context.contentResolver
-        val values = mediaSaver.newPhotoValues(MediaKind.PHOTO, "RAW").apply {
+        val values = mediaSaver.newPhotoValues("RAW").apply {
             put(MediaStore.MediaColumns.MIME_TYPE, "image/x-adobe-dng")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
         try {
-            if (uri == null) return
             DngCreator(chars, result).use { dng ->
                 dng.setOrientation(
                     when (rotation) {
@@ -2414,12 +2402,10 @@ class Camera2Provider(
                     }
                 )
                 location?.let { dng.setLocation(it) }
-                resolver.openOutputStream(uri, "wt")?.use { dng.writeImage(it, image) }
+                mediaSaver.saveImage(MediaKind.PHOTO, values) { uri -> mediaSaver.output(uri) { dng.writeImage(it, image) } }
             }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save DNG", e)
-            uri?.let { resolver.delete(it, null, null) }
         } finally {
             image.close()
         }
@@ -2545,12 +2531,9 @@ class Camera2Provider(
         )
         Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
             if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
-        val resolver = context.contentResolver
-        val values = mediaSaver.newVideoValues(kind, prefix).apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
-        val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Unable to create video entry")
-        slowMoUri = uri // set first, so a failure below deletes the entry (abortSlowMo)
-        val pfd = resolver.openFileDescriptor(uri, "rw") ?: throw IllegalStateException("Unable to open video file")
+        val video = mediaSaver.openVideo(kind, prefix) ?: throw IllegalStateException("Unable to create video entry")
+        slowMoUri = video.uri // a failure below deletes the entry (abortSlowMo)
+        val pfd = video.file
         slowMoPfd = pfd
         return MediaRecorder(context).apply {
             mediaRecorder = this
@@ -2573,6 +2556,7 @@ class Camera2Provider(
             setOrientationHint(outputRotation(chars))
             locationProvider()?.let { setLocation(it.latitude.toFloat(), it.longitude.toFloat()) }
             configure()
+            if (video.sizeLimit > 0) setMaxFileSize(video.sizeLimit)
             setOutputFile(pfd.fileDescriptor)
             prepare()
             if (withAudio && currentPrefs.audioZoom) applyAudioZoom(this, chars)
@@ -2641,6 +2625,14 @@ class Camera2Provider(
         repeat: (CameraCaptureSession, List<Surface>) -> Unit,
     ) {
         val targets = listOfNotNull(preview, recorderSurface)
+        recorder.setOnInfoListener { _, what, _ ->
+            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) {
+                backgroundHandler?.post {
+                    // Stopped by hand in the same moment: that has reported it.
+                    if (token == recordingToken) finishRecording({ onError(VideoSizeLimitException()) }, onError)
+                }
+            }
+        }
         fun fallBack(cause: Exception?) {
             if (preview != null) {
                 Log.w(TAG, "$label session with live preview failed; recording without it", cause)
@@ -2843,7 +2835,7 @@ class Camera2Provider(
         mediaRecorder = null
         slowMoPfd?.close()
         slowMoPfd = null
-        slowMoUri?.let { context.contentResolver.delete(it, null, null) }
+        slowMoUri?.let { deleteEntry(it) }
         slowMoUri = null
         closeCamera()
         releaseRecordingPreviewSurface()
@@ -2882,14 +2874,22 @@ class Camera2Provider(
             // Stopped before the camera was even open.
             uri == null -> onError(Exception("Video too short"))
             ok -> {
-                context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                onSuccess(uri.toString())
+                // 0 rows or an exception: the entry went with the SD card it was on.
+                val published = runCatching {
+                    context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                }.onFailure { Log.w(TAG, "Recording not published", it) }.getOrDefault(0)
+                if (published > 0) onSuccess(uri.toString()) else onError(Exception("The video could not be saved"))
             }
             else -> {
-                context.contentResolver.delete(uri, null, null)
+                deleteEntry(uri)
                 onError(Exception("Video too short"))
             }
         }
+    }
+
+    /** MediaStore throws for an entry on an SD card that was taken out. */
+    private fun deleteEntry(uri: Uri) {
+        runCatching { context.contentResolver.delete(uri, null, null) }.onFailure { Log.w(TAG, "Entry not deleted: $uri", it) }
     }
 
     override fun setRecordingPreview(target: RecordingPreviewTarget?) {
@@ -3002,6 +3002,7 @@ class Camera2Provider(
             val chars = cameraManager.getCameraCharacteristics(cameraId)
             AstroCapture(
                 context = context,
+                mediaSaver = mediaSaver,
                 cameraManager = cameraManager,
                 handler = handler,
                 cameraId = cameraId,

@@ -447,6 +447,9 @@ class CameraViewModel(
         }
     }
 
+    /** A photo or video went to the phone although the SD card is chosen. */
+    fun onCardProblem(problem: CardProblem) = showMessage(problem.message, 5000)
+
     /** Device rotation from an OrientationEventListener (Surface.ROTATION_*). */
     fun setDeviceRotation(rotation: Int) {
         captureEngine.setTargetRotation(rotation)

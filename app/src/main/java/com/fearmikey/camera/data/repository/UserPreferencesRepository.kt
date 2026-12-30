@@ -26,6 +26,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LOCATION_TAGGING = booleanPreferencesKey("location_tagging")
         /** [SaveFolder.relativePath]. */
         val SAVE_FOLDER = stringPreferencesKey("save_folder")
+        val SAVE_STORAGE = stringPreferencesKey("save_storage")
         /** Likewise for a kind with a folder of its own; absent = same as [SAVE_FOLDER]. */
         fun saveFolderOf(kind: MediaKind) = stringPreferencesKey("save_folder_${kind.key}")
         /** Legacy boolean, only read to migrate to [VOLUME_KEY_ACTION]. */
@@ -292,6 +293,8 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateSaveFolder(folder: SaveFolder) = put(PreferencesKeys.SAVE_FOLDER, folder.relativePath)
 
+    suspend fun updateSaveStorage(storage: SaveStorage) = put(PreferencesKeys.SAVE_STORAGE, storage.name)
+
     /** Gives [kind] its own [folder], or none (null): it then follows the main folder again. */
     suspend fun updateSaveFolder(kind: MediaKind, folder: SaveFolder?) {
         val key = PreferencesKeys.saveFolderOf(kind)
@@ -306,7 +309,7 @@ class UserPreferencesRepository(private val context: Context) {
     )
 
     private fun saveFoldersFrom(preferences: Preferences) = SaveFolders.fromStored(
-        preferences[PreferencesKeys.SAVE_FOLDER],
+        preferences[PreferencesKeys.SAVE_FOLDER], preferences[PreferencesKeys.SAVE_STORAGE],
     ) { preferences[PreferencesKeys.saveFolderOf(it)] }
 
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
