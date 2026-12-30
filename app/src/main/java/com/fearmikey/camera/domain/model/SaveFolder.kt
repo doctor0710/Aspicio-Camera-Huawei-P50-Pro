@@ -124,6 +124,9 @@ data class SaveFolders(
 ) {
     fun folderFor(kind: MediaKind): SaveFolder = own[kind] ?: main
 
+    /** What the settings offer: the two presets, then the folders of the user's own that are in use. */
+    val choices: List<SaveFolder> get() = (SaveFolder.presets + main + own.values).distinct()
+
     /**
      * The folder a new [kind] file is saved in. Where a plain file [isBlocked]s the chosen folder's
      * place, the main folder is used, then DCIM/Camera.
