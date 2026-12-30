@@ -1394,10 +1394,32 @@ class CameraXProvider(
         return choice
     }
 
+    /** Optical only, for the viewfinder and the photos CameraX takes. Logged like [videoStabilization]. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun photoStabilization(cam: Camera): VideoStabilizationPolicy.Choice {
+        val info = try {
+            androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+        } catch (e: Exception) {
+            null
+        }
+        val optical = info?.getCameraCharacteristic(
+            android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
+        )
+        val choice = VideoStabilizationPolicy.forPhoto(optical)
+        if (loggedStabilization != "photo" to choice) {
+            loggedStabilization = "photo" to choice
+            val electronic = info?.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+            )
+            Log.i(TAG, VideoStabilizationPolicy.describe("optical only", electronic, optical, choice, what = "Photo"))
+        }
+        return choice
+    }
+
     /**
      * Applies live request options without rebinding: manual controls (so sliders update the
      * preview smoothly), the panorama AE/AWB lock, the long-press lock's frozen exposure
-     * ([aeLocked]), and in video modes stabilization and the
+     * ([aeLocked]), stabilization, and in video modes the
      * requested frame rate (so switching between photo/video modes keeps the bound Preview).
      * Camera2CameraControl replaces the whole set each call, so everything is rebuilt here.
      */
@@ -1433,6 +1455,15 @@ class CameraXProvider(
             if (choice != null && choice != lastFpsChoice) {
                 lastFpsChoice = choice
                 Log.i(TAG, "Video AE fps range: ${choice.reason}")
+            }
+        }
+        if (VideoStabilizationPolicy.appliesToPhotosIn(currentMode)) {
+            val stabilization = photoStabilization(cam)
+            builder.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, stabilization.videoMode
+            )
+            stabilization.opticalMode?.let {
+                builder.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, it)
             }
         }
         if (CameraModes.brightensViewfinder(currentMode)) {
@@ -2256,6 +2287,7 @@ class CameraXProvider(
         reportedStabilization = now
         stabilizationSwitch?.let { it.reportedAfterMs = it.reportedAfterMs ?: (SystemClock.elapsedRealtime() - it.atMs) }
         if (activeRecording != null) Log.i(TAG, "Stabilization changed while recording: camera reports ${reportedStabilizationNote()}")
+        else if (VideoStabilizationPolicy.appliesToPhotosIn(currentMode)) Log.i(TAG, "Photo stabilization: camera reports ${reportedStabilizationNote()}")
     }
 
     /** The camera's own maximum zoom (CameraX maxZoomRatio), or 0 while unknown. */

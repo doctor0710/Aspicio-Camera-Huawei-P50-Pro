@@ -48,6 +48,19 @@ object VideoStabilizationPolicy {
         VideoStabilization.STRONG -> Choice(legacyOn(videoModes), null)
     }
 
+    /**
+     * Photos: the optical one only, which takes the shake out of a single exposure. Electronic
+     * stabilization lines up the frames of a video and does nothing for a photo.
+     */
+    fun forPhoto(opticalModes: IntArray?): Choice =
+        Choice(MODE_OFF, OPTICAL_ON.takeIf { opticalModes?.contains(OPTICAL_ON) == true })
+
+    /** Handheld photo modes. Astro (tripod), Panorama and Page Scan leave it to the camera or set their own. */
+    fun appliesToPhotosIn(mode: CameraMode): Boolean = when (mode) {
+        CameraMode.PHOTO, CameraMode.PORTRAIT, CameraMode.NIGHT_SIGHT, CameraMode.LONG_EXPOSURE -> true
+        else -> false
+    }
+
     /** While the app's own stabilizer records. */
     fun forOwn(opticalModes: IntArray?): Choice =
         Choice(MODE_OFF, OPTICAL_OFF.takeIf { opticalModes?.contains(OPTICAL_OFF) == true })
@@ -115,10 +128,10 @@ object VideoStabilizationPolicy {
      * Log line shared by both providers, e.g. "Video stabilization: STANDARD -> electronic ON,
      * optical camera's choice (camera lists electronic [OFF, ON], optical [OFF, ON])".
      */
-    fun describe(setting: String, videoModes: IntArray?, opticalModes: IntArray?, choice: Choice): String {
+    fun describe(setting: String, videoModes: IntArray?, opticalModes: IntArray?, choice: Choice, what: String = "Video"): String {
         val video = videoModes?.joinToString(prefix = "[", postfix = "]") { modeName(it) } ?: "nothing"
         val optical = opticalModes?.joinToString(prefix = "[", postfix = "]") { opticalName(it) } ?: "nothing"
-        return "Video stabilization: $setting -> electronic ${modeName(choice.videoMode)}, " +
+        return "$what stabilization: $setting -> electronic ${modeName(choice.videoMode)}, " +
             "optical ${opticalName(choice.opticalMode)} (camera lists electronic $video, optical $optical)"
     }
 }

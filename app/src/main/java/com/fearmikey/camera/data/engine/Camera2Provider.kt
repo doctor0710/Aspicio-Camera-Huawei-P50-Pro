@@ -779,6 +779,7 @@ class Camera2Provider(
                     ?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
             }
             applyCommon(this)
+            applyPhotoStabilization(this, chars)
             tap?.let { applyTapMetering(this, chars, it) }
             lockedFocus?.let { applyLockedFocus(this, it) }
         }
@@ -1316,15 +1317,10 @@ class Camera2Provider(
                         addTarget(reader.surface)
                         if (isLive) addTarget(preview)
                         applyCommon(this)
+                        applyPhotoStabilization(this, chars)
                         set(CaptureRequest.NOISE_REDUCTION_MODE, if (night) nightNoiseReduction(chars, plan) else stackNoiseReduction(chars))
                         // Sharpening is done once, after the merge.
                         set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
-                        if (hasOis(chars)) {
-                            set(
-                                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
-                            )
-                        }
                         // Same white balance for every frame of the stack: Night's is the viewfinder's.
                         val color = viewfinder?.color?.takeIf { canSetColor(chars, viewfinder) }
                         when {
@@ -1969,11 +1965,9 @@ class Camera2Provider(
                             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                                 addTarget(reader.surface)
                                 applyCommon(this)
+                                applyPhotoStabilization(this, chars)
                                 set(CaptureRequest.NOISE_REDUCTION_MODE, stackNoiseReduction(chars))
                                 set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
-                                if (hasOis(chars)) {
-                                    set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
-                                }
                                 set(CaptureRequest.CONTROL_AWB_LOCK, true)
                                 if (stackPlan != null) applyStackExposure(this, stackPlan, meter) else set(CaptureRequest.CONTROL_AE_LOCK, true)
                             }.build()
@@ -1981,6 +1975,7 @@ class Camera2Provider(
                             val still = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                                 addTarget(photoReader.surface)
                                 applyCommon(this)
+                                applyPhotoStabilization(this, chars)
                                 set(CaptureRequest.JPEG_QUALITY, 95.toByte())
                                 tap?.let { applyTapMetering(this, chars, it) }
                                 lockedFocus(chars)?.let { applyLockedFocus(this, it) }
@@ -2128,6 +2123,7 @@ class Camera2Provider(
                         camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                             addTarget(reader.surface)
                             applyCommon(this)
+                            applyPhotoStabilization(this, chars)
                             if (manual) {
                                 applyBracketExposure(this, chars, meter, ev)
                             } else {
@@ -2316,6 +2312,7 @@ class Camera2Provider(
                         addTarget(jpegReader.surface)
                         rawReader?.let { addTarget(it.surface) }
                         applyCommon(this)
+                        applyPhotoStabilization(this, chars)
                         set(CaptureRequest.JPEG_ORIENTATION, outputRotation(chars))
                         set(CaptureRequest.JPEG_QUALITY, 95.toByte())
                         location?.let { set(CaptureRequest.JPEG_GPS_LOCATION, it) }
@@ -2668,6 +2665,13 @@ class Camera2Provider(
         } catch (e: Exception) {
             fallBack(e)
         }
+    }
+
+    /** Every photo taken here, and the metering before it: optical only, like the viewfinder's (VideoStabilizationPolicy.forPhoto). */
+    private fun applyPhotoStabilization(builder: CaptureRequest.Builder, chars: CameraCharacteristics) {
+        val choice = VideoStabilizationPolicy.forPhoto(chars[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION])
+        builder[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE] = choice.videoMode
+        choice.opticalMode?.let { builder[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE] = it }
     }
 
     /** Stabilization for a Camera2 recording, as set and as the camera supports it (VideoStabilizationPolicy). */
