@@ -391,7 +391,7 @@ class CameraXProvider(
                 owner = owner,
                 surfaceProvider = surfaceProvider,
                 selector = selector,
-                aspectRatio = currentPrefs.aspectRatio,
+                aspectRatio = viewfinderShape(selector),
                 macro = currentPrefs.macroFocus == com.fearmikey.camera.domain.model.MacroMode.ON &&
                     selector != CameraSelector.DEFAULT_FRONT_CAMERA,
                 facePriority = currentMode == CameraMode.PORTRAIT && supportsFacePriority(),
@@ -420,6 +420,38 @@ class CameraXProvider(
                 selector != CameraSelector.DEFAULT_FRONT_CAMERA,
             ultraHdr = PhotoColor.wantsUltraHdr(currentPrefs, currentMode),
         )
+    }
+
+    private val _wideVideoViewfinder = kotlinx.coroutines.flow.MutableStateFlow(false)
+    override val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean> = _wideVideoViewfinder
+
+    private fun showShape(spec: BindingSpec) {
+        _wideVideoViewfinder.value = spec.preview.aspectRatio != currentPrefs.aspectRatio
+    }
+
+    /** The chosen shape, except in Video at 60 fps where the camera needs 16:9 ([VideoStreamPolicy.videoViewfinderShape]). */
+    private fun viewfinderShape(selector: CameraSelector): DomainAspectRatio {
+        val chosen = currentPrefs.aspectRatio
+        val fps = currentPrefs.videoFrameRate.fps
+        if (currentMode != CameraMode.VIDEO || VideoStreamPolicy.recorderFpsWanted(fps) == null) return chosen
+        return try {
+            val info = cameraProvider?.getCameraInfo(selector) ?: return chosen
+            val map = streamMap(info) ?: return chosen
+            val viewfinder = android.graphics.SurfaceTexture::class.java
+            val sizes = map.getOutputSizes(viewfinder).orEmpty().map {
+                com.fearmikey.camera.domain.model.LensVideoStream(it.width, it.height, map.getOutputMinFrameDuration(viewfinder, it))
+            }
+            val recorderNs = minFrameNs(
+                map, android.media.MediaRecorder::class.java,
+                recorderSize(info, currentPrefs.videoResolution, androidx.camera.core.DynamicRange.SDR),
+            )
+            VideoStreamPolicy.videoViewfinderShape(chosen, fps, sizes, recorderNs).also {
+                if (it != chosen) Log.i(TAG, "Viewfinder: $it instead of $chosen, which this camera can't run at $fps fps")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Viewfinder shape for $fps fps unknown: ${e.message}")
+            chosen
+        }
     }
 
     /** What Video mode records SDR with; HDR is always H.265. */
@@ -454,6 +486,7 @@ class CameraXProvider(
     ) {
         val bindStartMs = android.os.SystemClock.elapsedRealtime()
         val spec = specFor(lifecycleOwner, surfaceProvider, cameraSelector)
+        showShape(spec)
         val current = boundPreview
         if (camera != null && spec == boundSpec && current != null && provider.isBound(current)) {
             // Asked for twice before the first bind ran (while the app starts): nothing to change.
@@ -471,7 +504,7 @@ class CameraXProvider(
             !stillOpening && camera != null && boundSpec?.preview == spec.preview && provider.isBound(it)
         }
 
-        val aspectStrategy = when (currentPrefs.aspectRatio) {
+        val aspectStrategy = when (spec.preview.aspectRatio) {
             DomainAspectRatio.RATIO_4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
             DomainAspectRatio.RATIO_16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
             DomainAspectRatio.RATIO_FULL -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
@@ -1641,7 +1674,9 @@ class CameraXProvider(
         val surface = lastSurfaceProvider
         val selector = lastCameraSelector
         if (owner != null && surface != null && selector != null) {
-            if (camera != null && specFor(owner, surface, selector) == boundSpec) {
+            val spec = specFor(owner, surface, selector)
+            if (camera != null && spec == boundSpec) {
+                showShape(spec)
                 // Nothing the session depends on changed (e.g. Video <-> Slow motion):
                 // keep streaming and only refresh the live request options.
                 applyProConfigLive()

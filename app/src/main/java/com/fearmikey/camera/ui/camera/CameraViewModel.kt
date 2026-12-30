@@ -622,6 +622,9 @@ class CameraViewModel(
     /** See [CaptureEngine.recordingCrop]. */
     val recordingCrop: StateFlow<Float> = captureEngine.recordingCrop
 
+    /** See [CaptureEngine.wideVideoViewfinder]. */
+    val wideVideoViewfinder: StateFlow<Boolean> = captureEngine.wideVideoViewfinder
+
     /** For [com.fearmikey.camera.domain.model.FreezeWatch]. */
     fun deliveredFrames(): Long = captureEngine.deliveredFrames()
 

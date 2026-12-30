@@ -77,6 +77,9 @@ interface CaptureEngine {
      * stabilizer needs room around it. The viewfinder is scaled by it, so it shows what is recorded.
      */
     val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> get() = NO_CROP
+
+    /** Video at 60 fps shows a 16:9 viewfinder although another shape is chosen (VideoStreamPolicy.videoViewfinderShape). */
+    val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean>
     fun pauseVideo()
     fun resumeVideo()
     fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
