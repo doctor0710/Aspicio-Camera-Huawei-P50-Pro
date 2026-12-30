@@ -44,6 +44,7 @@ import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.engine.processing.readAssetDirect
 import com.fearmikey.camera.data.repository.MediaSaver
+import com.fearmikey.camera.domain.model.DetectedDocument
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraFacings
 import com.fearmikey.camera.domain.model.BurstCapture
@@ -2284,16 +2285,16 @@ class CameraXProvider(
         documentListener = listener
     }
 
-    override fun captureDocument(onCaptured: (Bitmap, FloatArray?) -> Unit, onError: (Exception) -> Unit) {
+    override fun captureDocument(onCaptured: (Bitmap, DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
         if (currentMode != CameraMode.SCAN) {
             onError(IllegalStateException("Not in Scan mode"))
             return
         }
         captureUprightBitmap(onBitmap = { bitmap ->
             // The still is sharper and larger than the live frames: find the outline again on it.
-            val corners = DocumentScanner.detect(bitmap)
-            Log.i(TAG, "Scan: ${bitmap.width}x${bitmap.height}, document ${if (corners != null) "found" else "not found"}")
-            withContext(Dispatchers.Main) { onCaptured(bitmap, corners) }
+            val document = DocumentScanner.detect(bitmap)
+            Log.i(TAG, "Scan: ${bitmap.width}x${bitmap.height}, document ${document?.let { if (it.certain) "found" else "uncertain" } ?: "not found"}")
+            withContext(Dispatchers.Main) { onCaptured(bitmap, document) }
         }, onError = onError, maxPixels = SCAN_MAX_PIXELS)
     }
 

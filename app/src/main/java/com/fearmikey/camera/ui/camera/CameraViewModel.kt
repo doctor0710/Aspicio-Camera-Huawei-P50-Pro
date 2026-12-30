@@ -1098,8 +1098,8 @@ class CameraViewModel(
 
     /**
      * Scan mode shutter: the photo stays in memory and opens the review. With a document found
-     * it goes straight to the flattened page; without, to the corner editor with a default
-     * outline to drag into place.
+     * for certain it goes straight to the flattened page; otherwise to the corner editor, with
+     * the uncertain outline to check or a default one to drag into place.
      */
     private fun captureScan() {
         // The volume key still reaches here while the review is open: one scan at a time.
@@ -1107,7 +1107,9 @@ class CameraViewModel(
         _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN) }
         captureEngine.playShutterSound()
         captureEngine.captureDocument(
-            onCaptured = { photo, corners ->
+            onCaptured = { photo, document ->
+                val corners = document?.corners
+                val certain = document?.certain == true
                 val filter = _uiState.value.userPreferences.scanFilter
                 _uiState.update {
                     it.copy(
@@ -1118,11 +1120,15 @@ class CameraViewModel(
                             corners = corners ?: DocumentQuad.DEFAULT,
                             detectedCorners = corners,
                             filter = filter,
-                            step = if (corners != null) ScanStep.RESULT else ScanStep.ADJUST,
+                            step = if (certain) ScanStep.RESULT else ScanStep.ADJUST,
                         ),
                     )
                 }
-                if (corners != null) renderScanPreview() else showMessage("No document found. Drag the corners into place", 3500)
+                when {
+                    certain -> renderScanPreview()
+                    corners != null -> showMessage("Not sure about the page. Check the corners", 3500)
+                    else -> showMessage("No document found. Drag the corners into place", 3500)
+                }
             },
             onError = { error ->
                 android.util.Log.e("CameraViewModel", "Scan capture failed", error)
