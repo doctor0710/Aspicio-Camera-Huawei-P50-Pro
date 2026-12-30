@@ -19,16 +19,17 @@ All notable changes to this project will be documented in this file.
 - Page Scan finds pages better: a hard shadow across the page or a turned page no longer pulls a corner away, smaller pages (from about 4% of the picture) are found, and dark things such as a black keyboard are no longer taken for a page. When it isn't sure about the outline, it opens the corner editor so you can check it before the page is flattened.
 - The setup now asks for notifications together with the camera and microphone (Android 13 and up), so the quiet What's new notification after an update is on unless you decline. If you have already done the setup, turn it on in Settings > Advanced > What's new notifications.
 
-### Improved
-
-- Notifications, calls and alarms no longer make a sound or vibrate while you record a video or take a photo, so they can't end up in the video or shake the shot. They still arrive, and everything is back to normal right after. Astro and Time lapse, which can run for hours, only stop the vibration, so an alarm still rings.
-
 ### Fixed
 
 - Slow motion: the viewfinder no longer freezes for several seconds after a recording is stopped (seen on a Pixel 10 Pro XL).
 - Video at 60 fps really records 60 fps on phones whose camera does that only with a 16:9 viewfinder, such as the Pixel 10 Pro XL. It recorded 30 there.
 - Video at 60 fps: the video encoder is now set up for 60 fps. It was set up for 30, so each frame got about half the data it should have. Files at 60 fps get larger. Phones whose camera can't take photos during a recording at that rate keep the old setup.
 - Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
+
+### Improved
+
+- Photos always use the lens's optical stabilization where it has one, and never electronic stabilization, which is meant for video. Until now plain, Portrait, HDR and RAW photos left the choice to the phone. Video stabilization is unchanged.
+- Notifications, calls and alarms no longer make a sound or vibrate while you record a video or take a photo, so they can't end up in the video or shake the shot. They still arrive, and everything is back to normal right after. Astro and Time lapse, which can run for hours, only stop the vibration, so an alarm still rings.
 
 ## [1.7.0] - 2026-12-29
 
