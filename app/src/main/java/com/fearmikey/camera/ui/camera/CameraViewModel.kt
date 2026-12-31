@@ -990,9 +990,11 @@ class CameraViewModel(
         // True when this capture still holds the shutter; false when it was handed off (the
         // shutter state may belong to a later capture by now, so only the pending count changes).
         fun finishHoldingShutter(): Boolean = (activeCapture === capture).also { if (it) activeCapture = null }
-        captureEngine.playShutterSound()
+        val shutterSound = ShutterSound(captureEngine::playShutterSound)
         captureEngine.capturePhoto(
+            onTaken = shutterSound::onTaken,
             onSuccess = { uriString ->
+                shutterSound.onSuccess()
                 val uri = uriString.toUri()
                 val heldShutter = finishHoldingShutter()
                 _uiState.update {
@@ -1110,9 +1112,11 @@ class CameraViewModel(
         // The volume key still reaches here while the review is open: one scan at a time.
         if (_uiState.value.scanReview != null) return
         _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN) }
-        captureEngine.playShutterSound()
+        val shutterSound = ShutterSound(captureEngine::playShutterSound)
         captureEngine.captureDocument(
+            onTaken = shutterSound::onTaken,
             onCaptured = { photo, document ->
+                shutterSound.onSuccess()
                 val corners = document?.corners
                 val certain = document?.certain == true
                 val filter = _uiState.value.userPreferences.scanFilter
@@ -1394,9 +1398,13 @@ class CameraViewModel(
 
     fun takePhotoDuringVideo() {
         if (!_uiState.value.modeCaps.supportsVideoSnapshot) return
-        captureEngine.playShutterSound()
+        val shutterSound = ShutterSound(captureEngine::playShutterSound)
         captureEngine.captureVideoSnapshot(
-            onSuccess = { uriString -> _uiState.update { it.copy(lastCapturedUri = uriString.toUri()) } },
+            onTaken = shutterSound::onTaken,
+            onSuccess = { uriString ->
+                shutterSound.onSuccess()
+                _uiState.update { it.copy(lastCapturedUri = uriString.toUri()) }
+            },
             onError = { showMessage("Snapshot not available") },
         )
     }

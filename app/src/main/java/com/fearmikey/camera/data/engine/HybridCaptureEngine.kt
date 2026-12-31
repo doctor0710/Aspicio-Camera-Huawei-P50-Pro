@@ -79,7 +79,7 @@ class HybridCaptureEngine(
         camera2Provider.applySettings(prefs)
     }
 
-    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val saved = withUnderwaterFallback(onSuccess)
         if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) {
             onError(Exception("Use the record button in video modes."))
@@ -96,7 +96,7 @@ class HybridCaptureEngine(
             } else {
                 null
             }
-            if (shot != null) captureZoomBurst(shot, saved, onError) else cameraXProvider.capturePhoto(saved, onError)
+            if (shot != null) captureZoomBurst(shot, saved, onError, onTaken) else cameraXProvider.capturePhoto(saved, onError, onTaken)
             return
         }
         val done: (String) -> Unit = { uri ->
@@ -111,6 +111,8 @@ class HybridCaptureEngine(
                 onError(error)
             }
         }
+        // These expose for seconds: the sound says that it starts, not that a moment was caught.
+        if (pipeline == CapturePipeline.NIGHT || pipeline == CapturePipeline.LONG_EXPOSURE) onTaken()
         val start = {
             // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
             camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
@@ -119,7 +121,7 @@ class HybridCaptureEngine(
             // Release the device for direct Camera2 access, then always restore CameraX. The restart
             // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
             cameraXProvider.unbind()
-            camera2Provider.capture(pipeline, done, failed)
+            camera2Provider.capture(pipeline, done, failed, onTaken = { onMain(onTaken) })
         }
         // The countdown answers the touch, so its first frame goes ahead of the work on the camera.
         if (pipeline.showsHoldStillUi) afterNextFrame(start) { onError(Exception("Camera closed")) } else start()
@@ -185,6 +187,7 @@ class HybridCaptureEngine(
         shot: CameraXProvider.ZoomShot,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
+        onTaken: () -> Unit,
     ) {
         camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
         cameraXProvider.unbind()
@@ -202,9 +205,10 @@ class HybridCaptureEngine(
                     zoomBurstFailures++
                     android.util.Log.w("HybridCaptureEngine", "Zoom burst failed ($zoomBurstFailures); taking one photo", error)
                     cameraXProvider.restore()
-                    cameraXProvider.capturePhoto(onSuccess, onError)
+                    cameraXProvider.capturePhoto(onSuccess, onError, onTaken)
                 }
             },
+            onTaken = { onMain(onTaken) },
         )
     }
 
@@ -328,11 +332,11 @@ class HybridCaptureEngine(
         if (slowMoActive) camera2Provider.resumeVideo() else cameraXProvider.resumeVideo()
     }
 
-    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         if (slowMoActive) {
-            camera2Provider.captureVideoSnapshot(onSuccess, onError)
+            camera2Provider.captureVideoSnapshot(onSuccess, onError, onTaken)
         } else {
-            cameraXProvider.captureVideoSnapshot(onSuccess, onError)
+            cameraXProvider.captureVideoSnapshot(onSuccess, onError, onTaken)
         }
     }
 
@@ -485,8 +489,11 @@ class HybridCaptureEngine(
     override fun setOnDocumentListener(listener: (com.fearmikey.camera.data.engine.analysis.DocumentFrame) -> Unit) =
         cameraXProvider.setOnDocumentListener(listener)
 
-    override fun captureDocument(onCaptured: (android.graphics.Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) =
-        cameraXProvider.captureDocument(onCaptured, onError)
+    override fun captureDocument(
+        onCaptured: (android.graphics.Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit,
+        onError: (Exception) -> Unit,
+        onTaken: () -> Unit,
+    ) = cameraXProvider.captureDocument(onCaptured, onError, onTaken)
 
     override fun saveDocument(page: android.graphics.Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =
         cameraXProvider.saveDocument(page, onSuccess, onError)
