@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Torch, a new flash choice in Photo, Portrait and Page Scan: the rear light stays on in the viewfinder and while the photo is taken, and the flash itself doesn't fire. It is the last choice of the flash button and is also in the settings sheet, on phones whose rear camera has a light. HDR pauses while it is on, as it does with the flash. In Video, Slow motion and Time lapse it counts as On. It goes back to Off when you leave the app, so opening the camera never turns the light on. (#106)
+
+### Fixed
+
+- Video, Slow motion and Time lapse: the light comes back on when you return to the app with the flash set to On. It stayed off while the button showed it as on.
+- Timer light: canceling the timer during a blink no longer leaves the light on.
+
 ## [1.8.0] - 2026-12-30
 
 ### Added

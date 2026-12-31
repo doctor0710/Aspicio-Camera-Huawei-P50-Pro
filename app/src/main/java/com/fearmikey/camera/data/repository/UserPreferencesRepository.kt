@@ -124,7 +124,7 @@ class UserPreferencesRepository(private val context: Context) {
                 timer = enumOr(preferences[PreferencesKeys.TIMER], TimerMode.OFF),
                 // Never set (or unreadable): Auto Night, the default.
                 lightMode = preferences[PreferencesKeys.LIGHT_MODE].let { stored ->
-                    val mode = enumOr(stored, LightMode.AUTO_NIGHT_SIGHT)
+                    val mode = enumOr(stored, LightMode.AUTO_NIGHT_SIGHT).stored
                     // Older builds stored auto flash as AUTO_NIGHT_SIGHT.
                     if (stored == LightMode.AUTO_NIGHT_SIGHT.name && preferences[PreferencesKeys.LIGHT_MODE_V2] != true) {
                         LightMode.AUTO_FLASH
@@ -230,9 +230,10 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    /** Torch is kept as Off ([LightMode.stored]); CameraViewModel remembers it while the app is open. */
     suspend fun updateLightMode(mode: LightMode) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.LIGHT_MODE] = mode.name
+            preferences[PreferencesKeys.LIGHT_MODE] = mode.stored.name
             preferences[PreferencesKeys.LIGHT_MODE_V2] = true
         }
     }

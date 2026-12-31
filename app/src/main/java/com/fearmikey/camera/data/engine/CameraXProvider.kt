@@ -216,12 +216,13 @@ class CameraXProvider(
      * another app) and CameraX reopens it at 1x: put the requested zoom back each time it opens.
      * Observed with the lifecycle owner, so it gets the latest state on returning; reapplying the
      * same zoom to an open camera is harmless. The low-light boost is lost the same way (CameraX
-     * clears it when the use cases detach). Neither closes the camera, so this can't loop.
+     * clears it when the use cases detach), and so is the torch. None of them closes the camera, so this can't loop.
      */
     private val cameraOpenObserver = androidx.lifecycle.Observer<CameraState> { state ->
         val cam = camera
         if (state.type == CameraState.Type.OPEN && cam != null) {
             cam.cameraControl.setZoomRatio(hardwareZoom())
+            if (torchOn) cam.cameraControl.enableTorch(true)
             val boostOff = cam.cameraInfo.lowLightBoostState.value == androidx.camera.core.LowLightBoostState.OFF
             if (NightViewfinder.reappliesBoost(currentMode, torchOn, boostOff)) {
                 Log.i(TAG, "Low-light boost: off after the camera opened, asking for it again")
@@ -2256,6 +2257,7 @@ class CameraXProvider(
                 streamMap(info),
             ),
             videoResolutions = videoResolutions(info),
+            hasFlashUnit = info.hasFlashUnit(),
         )
     }
 
