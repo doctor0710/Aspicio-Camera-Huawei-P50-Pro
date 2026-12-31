@@ -38,6 +38,19 @@ constexpr double kNetHoleFrac = 0.001;
 constexpr double kNetKeepArea = 0.2;
 constexpr double kNetMinArea = 0.03;
 constexpr double kNetFaceCover = 0.5;    // share of the main face the network must have marked
+// With neither a face nor depth to test it, the network's person counts only when it is sure of
+// it: this share of what it marks (probability over 0.5) must be over kNetSureProb. On things it
+// marks patches it is unsure of (a corner of a mug, the cables below a microphone: 2 to 17%),
+// people seen from behind it is sure of (over 60% in 74 of 87 COCO photos).
+constexpr double kNetSureProb = 0.9;
+constexpr double kNetSureShare = 0.55;
+// GrabCut without a face (segmentSubject): the subject is assumed in the middle of the frame.
+// Ellipses around the center, half axes as shares of the frame's sides: the inner one is
+// subject for certain, the outer one probably, and only a rim along the frame's edges (a share
+// of the long side) is background for certain, so a thing that fills the frame isn't cut off.
+constexpr double kCenterSure = 0.1;
+constexpr double kCenterLikely = 0.3;
+constexpr double kCenterRim = 0.02;
 // Depth-graded blur (disparity): the disc radius grows with a background pixel's distance
 // from the subject, from kDepthMinBlur of the full radius at the subject's own distance to
 // all of it at the far end, in kBlurLevels blurred copies blended per pixel. The floor is
@@ -391,8 +404,8 @@ void resolveBody(const cv::Mat& rgb, const std::vector<cv::Rect>& faces, const c
     }
 }
 
-// GrabCut seeded with person-shaped priors per face (plus a per-head pass), or a centered
-// rectangle when no face was found. Returns a binary (0/255) subject mask.
+// GrabCut seeded with person-shaped priors per face (plus a per-head pass), or from the middle
+// of the frame when no face was found (see kCenterSure). Returns a binary (0/255) subject mask.
 cv::Mat segmentSubject(const cv::Mat& rgb, const std::vector<cv::Rect>& faces) {
     const int w = rgb.cols;
     const int h = rgb.rows;
@@ -401,8 +414,15 @@ cv::Mat segmentSubject(const cv::Mat& rgb, const std::vector<cv::Rect>& faces) {
     cv::Mat bgdModel, fgdModel;
 
     if (faces.empty()) {
-        const cv::Rect rect(w / 6, h / 10, w * 2 / 3, h * 9 / 10 - 1);
-        cv::grabCut(rgb, gc, rect, bgdModel, fgdModel, 5, cv::GC_INIT_WITH_RECT);
+        const auto centered = [&](double share, int label) {
+            cv::ellipse(gc, cv::Point(w / 2, h / 2), cv::Size(cvRound(w * share), cvRound(h * share)), 0, 0, 360,
+                        cv::Scalar(label), cv::FILLED);
+        };
+        centered(kCenterLikely, cv::GC_PR_FGD);
+        centered(kCenterSure, cv::GC_FGD);
+        const int rim = std::max(1, cvRound(std::max(w, h) * kCenterRim));
+        cv::rectangle(gc, frame, cv::Scalar(cv::GC_BGD), 2 * rim - 1);
+        cv::grabCut(rgb, gc, cv::Rect(), bgdModel, fgdModel, 5, cv::GC_INIT_WITH_MASK);
     } else {
         // Person-shaped priors per face: a tight core as probable subject, a wide reach as
         // probable background, definite background outside every reach (see kCore/kReach).
@@ -532,6 +552,12 @@ cv::Mat networkMask(const cv::Mat& prob, cv::Size segSize, const std::vector<cv:
         if (inner.area() == 0 || cv::countNonZero(fg(inner)) < kNetFaceCover * inner.area()) return {};
     }
     return fg;
+}
+
+// Whether the network is sure of the person it marked (see kNetSureShare).
+bool networkIsSure(const cv::Mat& prob) {
+    const int marked = cv::countNonZero(prob > 0.5);
+    return marked > 0 && cv::countNonZero(prob > kNetSureProb) >= kNetSureShare * marked;
 }
 
 // ---------------------------------------------------------------------------
@@ -1398,6 +1424,8 @@ void renderBokeh(cv::Mat& rgba, const std::vector<cv::Rect2f>& faces, float stre
         completeByDepth(focus);
         fg = focus.mask;
     }
+    // Nothing tested the network's guess (no depth on phones short of memory, or none usable).
+    if (network && !byDepth && faceRects.empty() && !networkIsSure(*subjectProb)) network = false;
     if (!network && !byDepth) {
         fg = segmentSubject(segRgb, faceRects);
         std::vector<cv::Rect> seeds = faceRects;

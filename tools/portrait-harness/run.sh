@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Portrait host harness and runs it:
-#   1. two synthetic scenes, which fail the run if the matte regresses;
+#   1. three synthetic scenes (two people, one thing), which fail the run if the matte regresses;
 #   2. every JPEG in photos/ (see README.md), written to out/<name>_{result.jpg,alpha.png,sheet.jpg}.
 # Extra arguments go to every photo run (e.g. ./run.sh --strength 2). A photo can have its own
 # in a file next to it, <photo>.args (e.g. "--eyes 1500,1260,240" for a photo without the app's
@@ -28,6 +28,7 @@ mkdir -p "$here/out" "$here/photos"
 status=0
 "$here/build/portrait_synthetic" "$here/out/synthetic" || status=1
 "$here/build/portrait_synthetic" "$here/out/synthetic2" 1.0 seed2 || status=1
+"$here/build/portrait_synthetic" "$here/out/synthetic_thing" 1.0 thing || status=1
 
 summary="$here/out/summary.txt"
 : > "$summary"
