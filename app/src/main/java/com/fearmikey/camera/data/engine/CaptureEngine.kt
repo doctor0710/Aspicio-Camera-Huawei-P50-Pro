@@ -251,6 +251,12 @@ interface CaptureEngine {
     fun setOnCaptureHandedOffListener(listener: () -> Unit)
 
     /**
+     * Called (main thread) after a RAW + JPEG photo was saved as a JPEG only, because the camera
+     * didn't deliver the RAW file (domain/model/RawFallback.kt).
+     */
+    fun setOnRawSkippedListener(listener: () -> Unit) = Unit
+
+    /**
      * The next Photo shot is taken as a Zoom Enhance burst (CapturePipeline.ZOOM_BURST, see
      * domain/model/ZoomBurst.kt): Zoom Enhance is on and the zoom is far enough past a lens. The
      * ViewModel asks at the shutter, so the capture counts as a Camera2 one while it runs.

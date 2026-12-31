@@ -212,6 +212,7 @@ class CameraViewModel(
         captureEngine.setOnPortraitFacesListener { frame -> _portraitFaces.value = frame }
         captureEngine.setOnSensorFacesListener { faces -> _sensorFaces.value = faces }
         captureEngine.setOnDocumentListener { frame -> _documentFrame.value = frame }
+        captureEngine.setOnRawSkippedListener { showMessage("The camera gave no RAW here. Saved as JPEG only", 5000) }
         captureEngine.setOnCaptureHandedOffListener {
             // The frame is captured and its photo is finished in the background (Portrait): the
             // shutter is free again, and the thumbnail shows that something is still coming.

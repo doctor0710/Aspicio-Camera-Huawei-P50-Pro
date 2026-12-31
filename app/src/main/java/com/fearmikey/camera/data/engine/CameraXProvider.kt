@@ -90,6 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -1809,6 +1810,35 @@ class CameraXProvider(
         }
     }
 
+    private var waitingShot: Job? = null
+
+    /**
+     * [capturePhoto] for a shot that Camera2 gave up on, right after [restore]: binding runs later, so
+     * the photo waits until the viewfinder delivers frames again and its exposure has settled.
+     */
+    fun capturePhotoOnceReady(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+        waitingShot = scope.launch {
+            // Someone who has left the app must not come back to a photo being taken.
+            val lifecycle = lastLifecycleOwner?.lifecycle
+            fun onScreen() = lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true
+            val running = withTimeoutOrNull(RESTORE_TIMEOUT_MS) {
+                while (onScreen() && (camera == null || !sessionGate.ready)) delay(READY_POLL_MS)
+                onScreen()
+            } ?: false
+            if (running) withTimeoutOrNull(EXPOSURE_TIMEOUT_MS) {
+                while (viewfinderReading?.metered == null) delay(READY_POLL_MS)
+            }
+            // The mode or camera may have been changed meanwhile.
+            when {
+                !running -> onError(IllegalStateException("The camera didn't come back"))
+                currentMode != CameraMode.PHOTO || isFrontCamera -> onError(IllegalStateException("Mode or camera changed"))
+                else -> capturePhoto(onSuccess, onError)
+            }
+        }.also { job ->
+            job.invokeOnCompletion { if (it is kotlinx.coroutines.CancellationException) onError(IllegalStateException("Camera closed")) }
+        }
+    }
+
     private var burst: BurstCapture? = null
 
     override fun startBurst(onTaken: (Int) -> Unit, onEnd: (lastUri: String?, saved: Int, failed: Int) -> Unit) =
@@ -2985,6 +3015,8 @@ class CameraXProvider(
     }
 
     override fun unbind() {
+        waitingShot?.cancel()
+        waitingShot = null
         cameraProvider?.unbindAll()
         letGoOfAppStabilizer()
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
@@ -3656,6 +3688,10 @@ class CameraXProvider(
         /** The stabilization for a new zoom is picked once the zoom has rested this long. */
         private const val ZOOM_REST_MS = 300L
         const val TAG = "CameraXProvider"
+        // [capturePhotoOnceReady]: for the viewfinder's frames, then for its exposure.
+        const val RESTORE_TIMEOUT_MS = 5000L
+        const val EXPOSURE_TIMEOUT_MS = 1500L
+        const val READY_POLL_MS = 50L
         // Tap-to-focus region as a fraction of the frame: small enough to pick a subject
         // (not the background behind it), big enough to hold some texture.
         const val TAP_METERING_SIZE = 0.1f
