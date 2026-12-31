@@ -28,6 +28,12 @@ object LensVideo {
     /** 60 fps needs more bits per second for the same quality; 1.5x keeps the per-frame budget sensible. */
     private const val BIT_RATE_60_FACTOR = 1.5
 
+    /** H.264 bit rate for a 16:9 video [width] wide; the other formats scale it (VideoEncodingPolicy.bitRate). */
+    fun h264BitRate(width: Int, fps: Int): Int {
+        val base = if (width >= UHD_WIDTH) BIT_RATE_4K else BIT_RATE_1080P
+        return if (fps > 30) (base * BIT_RATE_60_FACTOR).toInt() else base
+    }
+
     /** Longest frame duration (ns) a stream may report and still keep up with [fps] (1 µs rounding slack). */
     fun maxFrameDurationNs(fps: Int): Long = 1_000_000_000L / fps + 1_000
 
@@ -47,7 +53,6 @@ object LensVideo {
             .filter { it.width <= maxWidth && it.width * 9 == it.height * 16 }
             .maxByOrNull { it.width * it.height }
             ?: LensVideoStream(FHD_WIDTH, 1080, 0)
-        val baseBitRate = if (stream.width >= UHD_WIDTH) BIT_RATE_4K else BIT_RATE_1080P
 
         var note: String? = null
         if (frameRate == VideoFrameRate.FPS_60) {
@@ -55,7 +60,7 @@ object LensVideo {
             val fast = stream.minFrameDurationNs in 1..maxFrameDurationNs(60)
             if (has60Range && fast) {
                 return LensVideoConfig(
-                    stream.width, stream.height, 60..60, 60, (baseBitRate * BIT_RATE_60_FACTOR).toInt(),
+                    stream.width, stream.height, 60..60, 60, h264BitRate(stream.width, 60),
                 )
             }
             note = when {
@@ -70,6 +75,6 @@ object LensVideo {
         if (range.first != 30) {
             note = listOfNotNull(note, "no fixed 30 fps AE range; using ${range.first}-${range.last}").joinToString("; ")
         }
-        return LensVideoConfig(stream.width, stream.height, range, 30, baseBitRate, note)
+        return LensVideoConfig(stream.width, stream.height, range, 30, h264BitRate(stream.width, 30), note)
     }
 }

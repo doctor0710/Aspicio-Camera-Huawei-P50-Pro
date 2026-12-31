@@ -310,7 +310,6 @@ class CameraViewModel(
     fun updateHdrVideo(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrVideo(enabled) }
     fun updateOptimizeFps(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateOptimizeFps(enabled) }
     fun updateAudioZoom(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateAudioZoom(enabled) }
-    fun updateRecordAudio(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRecordAudio(enabled) }
     fun updateMicLevel(db: Int) = viewModelScope.launch { userPreferencesRepository.updateMicLevel(db) }
     fun updatePortraitAperture(fNumber: Float) = viewModelScope.launch { userPreferencesRepository.updatePortraitAperture(fNumber) }
     fun updateSlowMotionFps(fps: Int) = viewModelScope.launch { userPreferencesRepository.updateSlowMotionFps(fps) }

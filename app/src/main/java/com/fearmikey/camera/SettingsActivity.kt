@@ -77,7 +77,10 @@ import com.fearmikey.camera.domain.model.SaveStorage
 import com.fearmikey.camera.domain.model.SaveTarget
 import com.fearmikey.camera.domain.model.SdCard
 import com.fearmikey.camera.domain.model.UserPreferences
+import com.fearmikey.camera.domain.model.AudioCodec
 import com.fearmikey.camera.domain.model.VideoCodec
+import com.fearmikey.camera.data.engine.VideoEncoders
+import com.fearmikey.camera.data.engine.opusEncoderAvailable
 import com.fearmikey.camera.domain.model.VideoFrameRate
 import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.domain.model.VideoStabilization
@@ -121,7 +124,7 @@ enum class SettingToggle {
 private enum class SettingsDialog {
     GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
-    VIDEO_CODEC, MICROPHONE, SAVE_STORAGE,
+    VIDEO_CODEC, AUDIO_CODEC, MICROPHONE, SAVE_STORAGE,
 }
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
@@ -147,6 +150,7 @@ data class SettingsActions(
     val onVideoFrameRate: (VideoFrameRate) -> Unit = {},
     val onVideoStabilization: (VideoStabilization) -> Unit = {},
     val onVideoCodec: (VideoCodec) -> Unit = {},
+    val onAudioCodec: (AudioCodec) -> Unit = {},
     val onMicrophone: (MicChoice) -> Unit = {},
     val onMicLevel: (Int) -> Unit = {},
     val onZoomEnhanceDetail: (ZoomEnhanceDetail) -> Unit = {},
@@ -255,6 +259,7 @@ class SettingsActivity : ComponentActivity() {
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
                     onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
                     onVideoCodec = { scope.launch { repository.updateVideoCodec(it) } },
+                    onAudioCodec = { scope.launch { repository.updateAudioCodec(it) } },
                     onMicrophone = { scope.launch { repository.updateMicrophone(it) } },
                     onMicLevel = { scope.launch { repository.updateMicLevel(it) } },
                     onZoomEnhanceDetail = { scope.launch { repository.updateZoomEnhanceDetail(it) } },
@@ -393,7 +398,8 @@ fun SettingsList(
         SettingsDialog.LICENSE -> LicenseDialog(onViewFull = { actions.onOpenUrl(AppLinks.LICENSE); close() }, onDismiss = close)
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
         SettingsDialog.MICROPHONE -> ChoiceDialog("Microphone", MicChoice.entries, prefs.microphone, { it.label }, { actions.onMicrophone(it); close() }, close, description = { it.description })
-        SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", VideoCodec.entries, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
+        SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", remember { VideoEncoders.offered() }, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
+        SettingsDialog.AUDIO_CODEC -> ChoiceDialog("Audio format", AudioCodec.entries, prefs.audioCodec, { it.label }, { actions.onAudioCodec(it); close() }, close, description = { it.description })
         SettingsDialog.SAVE_STORAGE -> ChoiceDialog("Save to", SaveStorage.entries, prefs.saveFolders.storage, { it.label }, { actions.onSaveStorage(it); close() }, close)
         null -> Unit
     }
@@ -474,6 +480,7 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
                 SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
+                if (prefs.recordAudio && opusEncoderAvailable) SettingsItem(Icons.Outlined.AudioFile, "Audio format", prefs.audioCodec.label, onClick = { dialog = SettingsDialog.AUDIO_CODEC })
                 if (prefs.recordAudio) SettingsItem(Icons.Outlined.MicExternalOn, "Microphone", MicPolicy.status(prefs.microphone, rememberConnectedMics()), onClick = { dialog = SettingsDialog.MICROPHONE })
                 if (prefs.recordAudio) MicLevelItem(prefs.micLevelDb, actions.onMicLevel)
                 SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, enabled = prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })

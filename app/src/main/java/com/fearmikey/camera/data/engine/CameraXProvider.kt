@@ -369,8 +369,10 @@ class CameraXProvider(
         val videoResolution: com.fearmikey.camera.domain.model.VideoResolution,
         /** HDR video asked for (Video modes); whether the camera can is resolved at bind time. */
         val hdrVideo: Boolean = false,
-        /** Video format is H.265, and the phone encodes this size and rate in hardware ([videoCodecFor]). */
-        val hevc: Boolean = false,
+        /** What the recorder is asked for in SDR ([videoCodecFor]); H.264 = the camera's default. */
+        val videoCodec: com.fearmikey.camera.domain.model.VideoCodec = com.fearmikey.camera.domain.model.VideoCodec.H264,
+        /** Audio format is Opus, and the phone can encode it ([opusWanted]). */
+        val opus: Boolean = false,
         /** A frame rate the recorder has to be told, 60 (build time); null = 30 or Auto. */
         val recorderFps: Int? = null,
         /** The recorder takes its sound from an external mic ([externalMicWanted]); an audio source is build time. */
@@ -420,7 +422,8 @@ class CameraXProvider(
             video = video,
             videoResolution = recordedResolution(currentPrefs, selector),
             hdrVideo = video && currentPrefs.hdrVideo,
-            hevc = video && videoCodecFor(currentPrefs, selector).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC,
+            videoCodec = if (video) videoCodecFor(currentPrefs, selector).codec else com.fearmikey.camera.domain.model.VideoCodec.H264,
+            opus = video && opusWanted(currentPrefs),
             // Slow motion and Time lapse record through Camera2 and keep the session they had.
             recorderFps = if (currentMode == CameraMode.VIDEO) VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps) else null,
             externalMic = video && externalMicWanted(),
@@ -465,11 +468,15 @@ class CameraXProvider(
     /** What Video mode records SDR with; HDR is always H.265. */
     private fun videoCodecFor(prefs: UserPreferences, selector: CameraSelector? = lastCameraSelector): VideoEncodingPolicy.CodecChoice {
         val (w, h) = VideoStreamPolicy.snapshotTarget(recordedResolution(prefs, selector))
-        return VideoEncodingPolicy.codecFor(prefs.videoCodec, HevcEncoders.supports(w, h, prefs.videoFrameRate.fps ?: 30))
+        return VideoEncodingPolicy.codecFor(prefs.videoCodec) { VideoEncoders.supports(it, w, h, prefs.videoFrameRate.fps ?: 30) }
     }
 
-    /** The bound recorder was asked for H.265 in SDR. */
-    private var boundVideoHevc = false
+    private fun opusWanted(prefs: UserPreferences): Boolean =
+        prefs.audioCodec == com.fearmikey.camera.domain.model.AudioCodec.OPUS && opusEncoderAvailable
+
+    /** What the bound recorder was asked for in SDR, and whether its sound is Opus. */
+    private var boundVideoCodec = com.fearmikey.camera.domain.model.VideoCodec.H264
+    private var boundOpus = false
 
     /** The bound ImageCapture writes Ultra HDR (JPEG_R); in-memory captures then get JPEG_R images. */
     @Volatile private var ultraHdrBound = false
@@ -714,7 +721,12 @@ class CameraXProvider(
         // Then the preview binds without it and HybridCaptureEngine records through Camera2.
         lensVideoViaCamera2 = spec.video && LensSelectors.idOf(cameraSelector) != null &&
             !lensHasRecorderQualities(provider, cameraSelector)
-        fun buildVideoCapture(dynamicRange: androidx.camera.core.DynamicRange, hevc: Boolean): VideoCapture<Recorder> {
+        fun buildVideoCapture(
+            dynamicRange: androidx.camera.core.DynamicRange,
+            codec: com.fearmikey.camera.domain.model.VideoCodec,
+            opus: Boolean,
+        ): VideoCapture<Recorder> {
+            val fps = recorderFps(provider, cameraSelector, spec, preview.takeIf { it === keptPreview }, dynamicRange)
             val qualitySelector = when (spec.videoResolution) {
                 com.fearmikey.camera.domain.model.VideoResolution.RES_4K ->
                     QualitySelector.from(Quality.UHD, FallbackStrategy.lowerQualityThan(Quality.UHD))
@@ -728,7 +740,16 @@ class CameraXProvider(
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
                 .apply { if (spec.externalMic) useExternalMic() }
-                .apply { if (hevc) setVideoMimeType(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC) }
+                .apply {
+                    if (codec != com.fearmikey.camera.domain.model.VideoCodec.H264) setVideoMimeType(codec.mimeType)
+                    if (VideoEncodingPolicy.setsCameraXBitRate(codec)) {
+                        val width = runCatching { recorderSize(provider.getCameraInfo(cameraSelector), spec.videoResolution, dynamicRange)?.width }
+                            .getOrNull() ?: VideoStreamPolicy.snapshotTarget(spec.videoResolution).first
+                        val h264 = com.fearmikey.camera.domain.model.LensVideo.h264BitRate(width, fps ?: 30)
+                        setTargetVideoEncodingBitRate(VideoEncodingPolicy.bitRate(h264, codec))
+                    }
+                    if (opus) recordOpus()
+                }
                 // Also at 0 dB, where it only listens for sound the microphone can't take.
                 .setMicLevelProcessor(MicLevelProcessor({ micClip }, ::showSoundWarning))
                 .build()
@@ -736,10 +757,7 @@ class CameraXProvider(
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
                 .setTargetRotation(targetRotation)
                 .setDynamicRange(dynamicRange)
-                .apply {
-                    recorderFps(provider, cameraSelector, spec, preview.takeIf { it === keptPreview }, dynamicRange)
-                        ?.let { setTargetFrameRate(android.util.Range(it, it)) }
-                }
+                .apply { fps?.let { setTargetFrameRate(android.util.Range(it, it)) } }
                 .also { watchSession(it, bindNumber) }
                 .build()
         }
@@ -747,9 +765,12 @@ class CameraXProvider(
         var videoRange = if (wantVideo && spec.hdrVideo && hlgSupported(provider, cameraSelector)) {
             androidx.camera.core.DynamicRange.HLG_10_BIT
         } else androidx.camera.core.DynamicRange.SDR
-        fun hevcFor(range: androidx.camera.core.DynamicRange) = spec.hevc && range == androidx.camera.core.DynamicRange.SDR
-        var videoHevc = hevcFor(videoRange)
-        videoCapture = if (wantVideo) buildVideoCapture(videoRange, videoHevc) else null
+        // HLG stays H.265, which CameraX picks for it.
+        fun codecIn(range: androidx.camera.core.DynamicRange) =
+            if (range == androidx.camera.core.DynamicRange.SDR) spec.videoCodec else com.fearmikey.camera.domain.model.VideoCodec.H264
+        var videoCodec = codecIn(videoRange)
+        var opus = spec.opus
+        videoCapture = if (wantVideo) buildVideoCapture(videoRange, videoCodec, opus) else null
 
         // Only bind what's necessary for the current mode.
         val useCases = mutableListOf<UseCase>(preview, imageCapture!!)
@@ -800,8 +821,8 @@ class CameraXProvider(
                     Log.w(TAG, "HDR video: bind with HLG 10-bit failed, falling back to SDR")
                     videoCapture?.let { useCases.remove(it) }
                     videoRange = androidx.camera.core.DynamicRange.SDR
-                    videoHevc = hevcFor(videoRange)
-                    videoCapture = buildVideoCapture(videoRange, videoHevc).also { useCases.add(it) }
+                    videoCodec = codecIn(videoRange)
+                    videoCapture = buildVideoCapture(videoRange, videoCodec, opus).also { useCases.add(it) }
                     try {
                         provider.unbindAll()
                         bound = bindAll()
@@ -810,12 +831,13 @@ class CameraXProvider(
                         Log.e(TAG, "SDR video fallback binding FAILED: ${e3.message}")
                     }
                 }
-                // The encoder lists H.265 for this size, but CameraX refuses it: the camera's own codec.
-                if (bound == null && videoHevc && videoCapture != null) {
-                    Log.w(TAG, "Video format: bind with H.265 failed, using the camera's default codec")
+                // The encoder lists the format for this size, but CameraX refuses it: the camera's own codecs.
+                if (bound == null && (opus || videoCodec != com.fearmikey.camera.domain.model.VideoCodec.H264) && videoCapture != null) {
+                    Log.w(TAG, "Video format: bind with ${videoCodec.label}${if (opus) " and Opus" else ""} failed, using the camera's default codecs")
                     videoCapture?.let { useCases.remove(it) }
-                    videoHevc = false
-                    videoCapture = buildVideoCapture(videoRange, videoHevc).also { useCases.add(it) }
+                    videoCodec = com.fearmikey.camera.domain.model.VideoCodec.H264
+                    opus = false
+                    videoCapture = buildVideoCapture(videoRange, videoCodec, opus).also { useCases.add(it) }
                     try {
                         provider.unbindAll()
                         bound = bindAll()
@@ -882,7 +904,8 @@ class CameraXProvider(
         Log.i(TAG, "bindUseCases: ${android.os.SystemClock.elapsedRealtime() - bindStartMs} ms on the main thread")
         val videoBound = bound != null && videoCapture != null && boundUseCases.any { it === videoCapture }
         boundVideoHlg = videoBound && videoRange == androidx.camera.core.DynamicRange.HLG_10_BIT
-        boundVideoHevc = videoBound && videoHevc
+        boundVideoCodec = if (videoBound) videoCodec else com.fearmikey.camera.domain.model.VideoCodec.H264
+        boundOpus = videoBound && opus
         streamMinFrameDurationNs = if (videoBound) {
             videoStreamMinFrameDurationNs(bound!!, preview, spec.videoResolution, videoRange)
         } else null
@@ -1726,6 +1749,7 @@ class CameraXProvider(
             (prefs.mirrorSelfies != currentPrefs.mirrorSelfies) || // video mirror mode (build time)
             (prefs.hdrVideo != currentPrefs.hdrVideo) || // VideoCapture dynamic range (build time)
             (videoCodecFor(prefs).codec != videoCodecFor(currentPrefs).codec) || // Recorder codec (build time)
+            (opusWanted(prefs) != opusWanted(currentPrefs)) || // Recorder audio codec (build time)
             (prefs.ultraHdr != currentPrefs.ultraHdr) || // ImageCapture output format (build time)
             (VideoStreamPolicy.recorderFpsWanted(prefs.videoFrameRate.fps) !=
                 VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps)) // encoder rate (build time)
@@ -2049,22 +2073,28 @@ class CameraXProvider(
     }
 
     /**
-     * What the CameraX recording is encoded with, for the log: HEVC Main10 for HLG; for SDR, HEVC
-     * or the camera's default recorder profile, usually H.264 ([videoCodecFor]). CameraX's
+     * What the CameraX recording is encoded with, for the log: HEVC Main10 for HLG; for SDR, the set
+     * format or the camera's default recorder profile, usually H.264 ([videoCodecFor]). CameraX's
      * Recorder gives no access to the microphone, so Audio zoom can't apply here.
      */
     private fun videoFormatNote(): String {
         val codec = when {
             boundVideoHlg -> "HLG 10-bit, HEVC"
-            boundVideoHevc -> "SDR, HEVC"
-            videoCodecFor(currentPrefs).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC ->
-                "SDR, camera's default codec (H.265 was refused)"
+            boundVideoCodec != com.fearmikey.camera.domain.model.VideoCodec.H264 -> "SDR, $boundVideoCodec: ${videoCodecFor(currentPrefs).reason}"
+            videoCodecFor(currentPrefs).codec != com.fearmikey.camera.domain.model.VideoCodec.H264 ->
+                "SDR, camera's default codec (${videoCodecFor(currentPrefs).codec.label} was refused)"
             else -> "SDR, camera's default codec: ${videoCodecFor(currentPrefs).reason}"
         }
         val zoom = if (currentPrefs.audioZoom && currentPrefs.recordAudio) {
             ", audio zoom unavailable (CameraX Recorder has no microphone access)"
         } else ""
-        return codec + zoom
+        val sound = when {
+            !currentPrefs.recordAudio -> ", no sound"
+            boundOpus -> ", Opus"
+            opusWanted(currentPrefs) -> ", camera's default sound format (Opus was refused)"
+            else -> ""
+        }
+        return codec + sound + zoom
     }
 
     /**
