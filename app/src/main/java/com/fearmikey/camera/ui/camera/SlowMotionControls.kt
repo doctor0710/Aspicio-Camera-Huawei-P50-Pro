@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -100,7 +101,9 @@ fun RecordingPreview(
     var frameRun by remember(generation) { mutableStateOf<Any?>(null) }
     val hasFrame = frameRun === run
 
-    Box(modifier) {
+    // The stream is scaled past the view's bounds to fill them, and AndroidView doesn't clip: without
+    // this a 4:3 stream spills out of a square viewfinder.
+    Box(modifier.clipToBounds()) {
         key(generation) {
             var streamSize by remember { mutableStateOf<Size?>(null) }
             AndroidView(
