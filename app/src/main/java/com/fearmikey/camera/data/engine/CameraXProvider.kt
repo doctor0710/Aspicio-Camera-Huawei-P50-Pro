@@ -278,7 +278,8 @@ class CameraXProvider(
     private val enhanceStopCache = mutableMapOf<String, LensStops>()
 
     private val actionSound = MediaActionSound().apply {
-        // Preloaded so the chimes play without decode latency.
+        // Preloaded so they play without decode latency.
+        load(MediaActionSound.SHUTTER_CLICK)
         load(MediaActionSound.START_VIDEO_RECORDING)
         load(MediaActionSound.STOP_VIDEO_RECORDING)
     }
@@ -1792,20 +1793,21 @@ class CameraXProvider(
         }
     }
 
-    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         Log.i(TAG, "capturePhoto: mode=$currentMode, resolution=${currentPrefs.resolution}, output=${if (ultraHdrBound) "JPEG_R" else "JPEG"}")
         when {
             currentMode == CameraMode.PANORAMA -> {
                 if (!isPanoramaActive) startPanorama({}, onError) else stopPanorama(onSuccess, onError)
             }
-            currentMode == CameraMode.PORTRAIT -> withSetShutter { capturePortrait(onSuccess, onError) }
+            currentMode == CameraMode.PORTRAIT -> withSetShutter { capturePortrait(onSuccess, onError, onTaken) }
             currentMode == CameraMode.SCAN -> onError(Exception("Scan mode captures with captureDocument"))
             currentMode == CameraMode.SLOW_MO -> onError(Exception("Capture photo not supported in Slow Mo mode."))
             currentPrefs.resolution == ResolutionMode.MP_12 && !isFrontCamera ->
-                withSetShutter { captureBinnedPhoto(onSuccess, onError) }
+                withSetShutter { captureBinnedPhoto(onSuccess, onError, onTaken) }
             else -> withSetShutter {
                 val extra = extraCrop()
-                if (extra > 1f) captureExtendedZoomPhoto(extra, onSuccess, onError) else captureSinglePhoto(onSuccess, onError)
+                if (extra > 1f) captureExtendedZoomPhoto(extra, onSuccess, onError, onTaken = onTaken)
+                else captureSinglePhoto(onSuccess, onError, onTaken = onTaken)
             }
         }
     }
@@ -1816,7 +1818,7 @@ class CameraXProvider(
      * [capturePhoto] for a shot that Camera2 gave up on, right after [restore]: binding runs later, so
      * the photo waits until the viewfinder delivers frames again and its exposure has settled.
      */
-    fun capturePhotoOnceReady(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    fun capturePhotoOnceReady(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         waitingShot = scope.launch {
             // Someone who has left the app must not come back to a photo being taken.
             val lifecycle = lastLifecycleOwner?.lifecycle
@@ -1832,7 +1834,7 @@ class CameraXProvider(
             when {
                 !running -> onError(IllegalStateException("The camera didn't come back"))
                 currentMode != CameraMode.PHOTO || isFrontCamera -> onError(IllegalStateException("Mode or camera changed"))
-                else -> capturePhoto(onSuccess, onError)
+                else -> capturePhoto(onSuccess, onError, onTaken)
             }
         }.also { job ->
             job.invokeOnCompletion { if (it is kotlinx.coroutines.CancellationException) onError(IllegalStateException("Camera closed")) }
@@ -2185,8 +2187,8 @@ class CameraXProvider(
         activeRecording?.resume()
     }
 
-    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
-        captureSinglePhoto(onSuccess, onError)
+    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
+        captureSinglePhoto(onSuccess, onError, onTaken = onTaken)
     }
 
     override fun updateManualConfig(config: ProConfig) {
@@ -2480,7 +2482,7 @@ class CameraXProvider(
         documentListener = listener
     }
 
-    override fun captureDocument(onCaptured: (Bitmap, DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
+    override fun captureDocument(onCaptured: (Bitmap, DetectedDocument?) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         if (currentMode != CameraMode.SCAN) {
             onError(IllegalStateException("Not in Scan mode"))
             return
@@ -2490,7 +2492,7 @@ class CameraXProvider(
             val document = DocumentScanner.detect(bitmap)
             Log.i(TAG, "Scan: ${bitmap.width}x${bitmap.height}, document ${document?.let { if (it.certain) "found" else "uncertain" } ?: "not found"}")
             withContext(Dispatchers.Main) { onCaptured(bitmap, document) }
-        }, onError = onError, maxPixels = SCAN_MAX_PIXELS)
+        }, onError = onError, onTaken = onTaken, maxPixels = SCAN_MAX_PIXELS)
     }
 
     override fun saveDocument(page: Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
@@ -3192,6 +3194,7 @@ class CameraXProvider(
     private fun captureUprightBitmap(
         onBitmap: suspend (Bitmap) -> Unit,
         onError: (Exception) -> Unit,
+        onTaken: () -> Unit,
         maxPixels: Long = Long.MAX_VALUE,
         /** Memory ran out before the bitmap was ready: saves the camera's JPEG instead. Null = the shot fails. */
         onOutOfMemory: (suspend (ImageProxy) -> Unit)? = null,
@@ -3204,6 +3207,8 @@ class CameraXProvider(
         val mirror = currentPrefs.mirrorSelfies && isFrontCamera
         silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureStarted() = onTaken()
+
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
                 scope.launch(Dispatchers.Default) {
@@ -3250,7 +3255,7 @@ class CameraXProvider(
         })
     }
 
-    private fun capturePortrait(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    private fun capturePortrait(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
@@ -3345,7 +3350,7 @@ class CameraXProvider(
             withContext(Dispatchers.Main) {
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
-        }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
+        }, onError = onError, onTaken = onTaken, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
             saveUnprocessed(image, MediaKind.PORTRAIT, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
         })
     }
@@ -3422,7 +3427,7 @@ class CameraXProvider(
         return PointF(if (mirror) 1f - r.left else r.left, r.top)
     }
 
-    private fun captureBinnedPhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    private fun captureBinnedPhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val capture = imageCapture ?: run {
             setShutterDone()
             onError(IllegalStateException("Camera not ready"))
@@ -3439,6 +3444,8 @@ class CameraXProvider(
 
         silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureStarted() = onTaken()
+
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
                 scope.launch(Dispatchers.Default) {
