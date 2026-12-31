@@ -93,6 +93,20 @@ object VideoStreamPolicy {
         }
     }
 
+    /**
+     * The resolutions a camera records: 4K needs a 4K recorder profile. A camera without any
+     * profile ([profiles] empty) records through Camera2, at 4K the largest 16:9 size it has.
+     */
+    fun videoResolutions(profiles: Collection<RecorderQuality>, recorderSizes: List<Pair<Int, Int>>): Set<VideoResolution> {
+        val has4k = if (profiles.isNotEmpty()) RecorderQuality.UHD in profiles
+        else recorderSizes.any { (w, h) -> w * 9 == h * 16 && w > 1920 }
+        return if (has4k) VideoResolution.entries.toSet() else setOf(VideoResolution.RES_1080P)
+    }
+
+    /** What a camera offering [offered] records with [chosen] set; unknown support (null) changes nothing. */
+    fun recordedResolution(offered: Set<VideoResolution>?, chosen: VideoResolution): VideoResolution =
+        if (offered == null || chosen in offered) chosen else VideoResolution.RES_1080P
+
     /** Whether 60 fps can be chosen at [resolution]; unknown support (null) counts as yes. */
     fun offers60(fps60Resolutions: Set<VideoResolution>?, resolution: VideoResolution): Boolean =
         fps60Resolutions == null || resolution in fps60Resolutions

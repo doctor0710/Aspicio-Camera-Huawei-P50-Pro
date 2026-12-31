@@ -800,10 +800,11 @@ fun CameraScreen(
                 },
                 isScanningImage = uiState.isScanningImage,
                 videoResolutionLabel = if (caps.showsVideoQualitySettings) {
-                    if (prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_4K) "4K" else "FHD"
+                    if (com.fearmikey.camera.domain.model.VideoStreamPolicy.recordedResolution(uiState.capabilities?.videoResolutions, prefs.videoResolution) == com.fearmikey.camera.domain.model.VideoResolution.RES_4K) "4K" else "FHD"
                 } else null,
                 onVideoResolutionClick = {
-                    viewModel.updateVideoResolution(
+                    // Nothing to switch on a camera without 4K; the setting stays for the others.
+                    if (uiState.capabilities?.videoResolutions?.contains(com.fearmikey.camera.domain.model.VideoResolution.RES_4K) != false) viewModel.updateVideoResolution(
                         if (prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_4K)
                             com.fearmikey.camera.domain.model.VideoResolution.RES_1080P
                         else com.fearmikey.camera.domain.model.VideoResolution.RES_4K
@@ -1025,6 +1026,7 @@ fun CameraScreen(
                     onVideoStabilizationChange = { viewModel.updateVideoStabilization(it) },
                     onVideoFrameRateChange = { viewModel.updateVideoFrameRate(it) },
                     fps60Resolutions = uiState.capabilities?.fps60Resolutions,
+                    videoResolutions = uiState.capabilities?.videoResolutions,
                     onHdrToggle = { viewModel.updateHdrPhoto(it) },
                     onRecordAudioToggle = { viewModel.updateRecordAudio(it) },
                     onMicLevelChange = { viewModel.updateMicLevel(it) },
