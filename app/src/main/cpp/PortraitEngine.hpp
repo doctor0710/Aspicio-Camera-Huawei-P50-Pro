@@ -46,7 +46,8 @@ struct Stats {
 //           covering the whole frame; portrait::personProbability). Used as the subject
 //           mask when it marks the main face. Without faces it is only a guess (it is a
 //           people-only network, and as sure of a rooster's wing as of a person): see
-//           disparity; without disparity it is used if it fills a few percent of the frame.
+//           disparity; without disparity it is used if it fills a few percent of the frame
+//           and the network is sure of most of it.
 //           Otherwise GrabCut decides as if it were absent.
 //  disparity optional: relative inverse depth (CV_32F, larger = nearer, any scale and
 //           offset, any size, covering the whole frame; portrait::relativeDisparity). With

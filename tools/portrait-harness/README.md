@@ -16,9 +16,10 @@ library from the Python wheel (`pip install onnxruntime==1.32.0`; `run.sh` finds
 the headers that `./gradlew :app:unpackOnnxRuntime` (part of every app build) unpacks into
 `app/build/onnxruntime/headers`. It builds into `build/`, then:
 
-1. runs two synthetic 12 MP scenes with a known subject mask and fails if the matte gets
+1. runs three synthetic 12 MP scenes with a known subject mask and fails if the matte gets
    worse than the limits in `synthetic.cpp` (drawn figures, which the network does not
-   take for a person: this checks the GrabCut fallback);
+   take for a person: this checks the GrabCut fallback) and a third with a mug that the person
+   network is unsure about, without a face or depth, as on phones short of memory;
 2. runs every JPEG in `photos/` and writes, per photo, to `out/`:
    - `<name>_sheet.jpg`: the input, the area kept sharp (red) with the head boxes (green),
      the depth network's relative depth (near = bright) and the result, side by side;
