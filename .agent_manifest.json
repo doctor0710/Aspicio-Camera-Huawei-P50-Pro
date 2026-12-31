@@ -2,7 +2,7 @@
   "manifest_meta": {
     "purpose": "Code map for AI agents. Consult before editing; update in the same change whenever files, features, data flows, modes, preferences, assets, native code, or build config change (see AGENTS.md).",
     "last_updated": "2026-12-30",
-    "app_version": "1.7.0 (versionCode 25; per-ABI builds use 25*10+n; release tag v1.7.0)"
+    "app_version": "1.8.0 (versionCode 26; per-ABI builds use 26*10+n; release tag v1.8.0)"
   },
   "project": {
     "name": "Camera",

@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-30
+
 ### Added
 
 - AV1 (Settings > Video > Video format): an open, royalty-free format with smaller files than H.265, on phones with Android 14 or newer and AV1 encoder hardware. Where the phone can't record AV1 at the chosen size or frame rate, it records H.265 instead. HDR videos stay H.265.
