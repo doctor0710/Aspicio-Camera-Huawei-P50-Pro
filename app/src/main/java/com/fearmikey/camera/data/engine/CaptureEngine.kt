@@ -40,7 +40,13 @@ interface CaptureEngine {
     )
     fun setMode(mode: CameraMode)
     fun applySettings(prefs: UserPreferences)
-    fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
+    /**
+     * [onTaken] (main thread): the camera begins to expose the photo, after any focusing and
+     * metering with the flash; the moment for the shutter sound. HDR reports its first frame;
+     * Night and Long exposure, which expose for seconds, report the start of the capture. May
+     * come twice when a failed shot is retaken.
+     */
+    fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit = {})
 
     /**
      * Photo mode: takes one photo after another until [stopBurst] or BurstCapture.MAX_SHOTS. Plain
@@ -86,7 +92,8 @@ interface CaptureEngine {
     val soundWarning: kotlinx.coroutines.flow.StateFlow<com.fearmikey.camera.domain.model.SoundWarning> get() = NO_WARNING
     fun pauseVideo()
     fun resumeVideo()
-    fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
+    /** [onTaken]: as in [capturePhoto]. */
+    fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit = {})
     fun updateManualConfig(config: ProConfig)
     fun getCapabilities(): CameraHardwareCapabilities?
 
@@ -231,9 +238,13 @@ interface CaptureEngine {
     /**
      * Scan mode: takes a photo into memory (upright, cropped to the viewfinder) and looks for the
      * document in it. [onCaptured] (main thread) gets the photo and the outline, null when none
-     * was found. Nothing is saved yet.
+     * was found. Nothing is saved yet. [onTaken]: as in [capturePhoto].
      */
-    fun captureDocument(onCaptured: (Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
+    fun captureDocument(
+        onCaptured: (Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit,
+        onError: (Exception) -> Unit,
+        onTaken: () -> Unit = {},
+    ) {
         onError(UnsupportedOperationException("Scanning isn't available"))
     }
 
