@@ -420,9 +420,9 @@ class CameraXProvider(
             // All video modes bind the same use cases (Slow motion / Time lapse record through
             // Camera2, but share the preview), so switching between them only rebinds for recorderFps.
             video = video,
-            videoResolution = currentPrefs.videoResolution,
+            videoResolution = recordedResolution(currentPrefs, selector),
             hdrVideo = video && currentPrefs.hdrVideo,
-            videoCodec = if (video) videoCodecFor(currentPrefs).codec else com.fearmikey.camera.domain.model.VideoCodec.H264,
+            videoCodec = if (video) videoCodecFor(currentPrefs, selector).codec else com.fearmikey.camera.domain.model.VideoCodec.H264,
             opus = video && opusWanted(currentPrefs),
             // Slow motion and Time lapse record through Camera2 and keep the session they had.
             recorderFps = if (currentMode == CameraMode.VIDEO) VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps) else null,
@@ -466,8 +466,8 @@ class CameraXProvider(
     }
 
     /** What Video mode records SDR with; HDR is always H.265. */
-    private fun videoCodecFor(prefs: UserPreferences): VideoEncodingPolicy.CodecChoice {
-        val (w, h) = VideoStreamPolicy.snapshotTarget(prefs.videoResolution)
+    private fun videoCodecFor(prefs: UserPreferences, selector: CameraSelector? = lastCameraSelector): VideoEncodingPolicy.CodecChoice {
+        val (w, h) = VideoStreamPolicy.snapshotTarget(recordedResolution(prefs, selector))
         return VideoEncodingPolicy.codecFor(prefs.videoCodec) { VideoEncoders.supports(it, w, h, prefs.videoFrameRate.fps ?: 30) }
     }
 
@@ -953,7 +953,7 @@ class CameraXProvider(
     private fun appStabilizerRequest(prefs: UserPreferences, selector: CameraSelector?) = AppStabilizerPolicy.Request(
         standard = prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD,
         frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA,
-        fullHd = prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
+        fullHd = recordedResolution(prefs, selector) == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
         fps = prefs.videoFrameRate.fps,
         hdr = prefs.hdrVideo,
     )
@@ -1353,7 +1353,7 @@ class CameraXProvider(
             currentPrefs.videoStabilization != com.fearmikey.camera.domain.model.VideoStabilization.STRONG &&
             VideoStabilizationPolicy.forZoom(
                 currentPrefs.videoStabilization, totalZoom(), strongForZoom, videoModes,
-                guaranteedSize = currentPrefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P &&
+                guaranteedSize = recordedResolution(currentPrefs) == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P &&
                     (currentPrefs.videoFrameRate.fps ?: 30) <= 30,
             ) == com.fearmikey.camera.domain.model.VideoStabilization.STRONG
     }
@@ -2223,6 +2223,7 @@ class CameraXProvider(
                 c2.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES),
                 streamMap(info),
             ),
+            videoResolutions = videoResolutions(info),
         )
     }
 
@@ -2603,7 +2604,7 @@ class CameraXProvider(
     /** [ranges] plus (60, 60) on a camera known to do it unlisted, when 60 fps is set. */
     private fun withUnlisted60(ranges: List<VideoStreamPolicy.FpsRange>, cameraId: String, fps: Int?) =
         com.fearmikey.camera.domain.model.UnlistedFps60.ranges(
-            ranges, FrameRateSupport.unlisted(cameraId), currentPrefs.videoResolution, fps
+            ranges, FrameRateSupport.unlisted(cameraId), recordedResolution(currentPrefs), fps
         )
 
     private fun aeFpsRanges(cam: Camera): List<VideoStreamPolicy.FpsRange> = aeFpsRanges(cam.cameraInfo)
@@ -2651,22 +2652,54 @@ class CameraXProvider(
         androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
             .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
 
+    private val videoResolutionCache = java.util.concurrent.ConcurrentHashMap<String, Set<com.fearmikey.camera.domain.model.VideoResolution>>()
+
+    /** The resolutions the camera records; null = can't be read. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun videoResolutions(info: androidx.camera.core.CameraInfo): Set<com.fearmikey.camera.domain.model.VideoResolution>? = try {
+        videoResolutionCache.getOrPut(androidx.camera.camera2.interop.Camera2CameraInfo.from(info).cameraId) {
+            VideoStreamPolicy.videoResolutions(
+                recorderQualities(info, androidx.camera.core.DynamicRange.SDR).keys,
+                streamMap(info)?.getOutputSizes(android.media.MediaRecorder::class.java).orEmpty().map { it.width to it.height },
+            )
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't read the video sizes: ${e.message}")
+        null
+    }
+
+    /** What Video records on this camera: the Resolution setting, or 1080p where the camera has no 4K. */
+    private fun recordedResolution(
+        prefs: UserPreferences, selector: CameraSelector? = lastCameraSelector,
+    ): com.fearmikey.camera.domain.model.VideoResolution {
+        val chosen = prefs.videoResolution
+        if (chosen != com.fearmikey.camera.domain.model.VideoResolution.RES_4K) return chosen
+        val info = selector?.let { s -> runCatching { cameraProvider?.getCameraInfo(s) }.getOrNull() } ?: return chosen
+        return VideoStreamPolicy.recordedResolution(videoResolutions(info), chosen)
+    }
+
+    /** The recorder qualities the camera has, by their policy name. */
+    private fun recorderQualities(
+        info: androidx.camera.core.CameraInfo, dynamicRange: androidx.camera.core.DynamicRange,
+    ): Map<VideoStreamPolicy.RecorderQuality, Quality> {
+        val qualities = Recorder.getVideoCapabilities(info).getSupportedQualities(dynamicRange)
+        return mapOf(
+            VideoStreamPolicy.RecorderQuality.UHD to Quality.UHD,
+            VideoStreamPolicy.RecorderQuality.FHD to Quality.FHD,
+            VideoStreamPolicy.RecorderQuality.HD to Quality.HD,
+            VideoStreamPolicy.RecorderQuality.SD to Quality.SD,
+        ).filterValues { it in qualities }
+    }
+
     /** The size the QualitySelector resolves to for [resolution]. */
     private fun recorderSize(
         info: androidx.camera.core.CameraInfo,
         resolution: com.fearmikey.camera.domain.model.VideoResolution,
         dynamicRange: androidx.camera.core.DynamicRange,
     ): android.util.Size? {
-        val qualities = Recorder.getVideoCapabilities(info).getSupportedQualities(dynamicRange)
-        val byPolicy = mapOf(
-            VideoStreamPolicy.RecorderQuality.UHD to Quality.UHD,
-            VideoStreamPolicy.RecorderQuality.FHD to Quality.FHD,
-            VideoStreamPolicy.RecorderQuality.HD to Quality.HD,
-            VideoStreamPolicy.RecorderQuality.SD to Quality.SD,
-        )
-        val supported = byPolicy.filterValues { it in qualities }.keys
-        return VideoStreamPolicy.recorderQuality(resolution, supported)
-            ?.let { QualitySelector.getResolution(info, byPolicy.getValue(it)) }
+        val qualities = recorderQualities(info, dynamicRange)
+        return VideoStreamPolicy.recorderQuality(resolution, qualities.keys)
+            ?.let { QualitySelector.getResolution(info, qualities.getValue(it)) }
     }
 
     private fun minFrameNs(

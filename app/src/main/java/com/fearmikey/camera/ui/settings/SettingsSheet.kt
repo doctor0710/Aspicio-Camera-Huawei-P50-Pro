@@ -63,6 +63,7 @@ fun SettingsSheet(
     onFullSettingsClick: () -> Unit,
     /** Video resolutions the open camera offers 60 fps at; null = unknown. */
     fps60Resolutions: Set<VideoResolution>? = null,
+    videoResolutions: Set<VideoResolution>? = null,
 ) {
     // Always dark, like the rest of the camera screen (accent still follows Material You).
     ViewfinderTheme {
@@ -83,7 +84,7 @@ fun SettingsSheet(
             onResolutionChange, onSaveModeChange, onVideoResolutionChange, onVideoStabilizationChange,
             onVideoFrameRateChange, onHdrToggle, onMicLevelChange,
             onGridModeChange, onLevelerToggle, onLocationTaggingToggle,
-            onFullSettingsClick, fps60Resolutions,
+            onFullSettingsClick, fps60Resolutions, videoResolutions,
         )
     }
     }
@@ -110,6 +111,7 @@ fun SettingsSheetContent(
     onLocationTaggingToggle: () -> Unit,
     onFullSettingsClick: () -> Unit,
     fps60Resolutions: Set<VideoResolution>? = null,
+    videoResolutions: Set<VideoResolution>? = null,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     Column(
@@ -156,7 +158,7 @@ fun SettingsSheetContent(
                     onVideoResolutionChange = onVideoResolutionChange,
                     onVideoStabilizationChange = onVideoStabilizationChange,
                     onVideoFrameRateChange = onVideoFrameRateChange,
-                    fps60Resolutions = fps60Resolutions,
+                    fps60Resolutions = fps60Resolutions, videoResolutions = videoResolutions,
                 )
                 MoreSettings(
                     userPreferences = userPreferences,
@@ -199,7 +201,7 @@ fun SettingsSheetContent(
                 onVideoResolutionChange = onVideoResolutionChange,
                 onVideoStabilizationChange = onVideoStabilizationChange,
                 onVideoFrameRateChange = onVideoFrameRateChange,
-                fps60Resolutions = fps60Resolutions,
+                fps60Resolutions = fps60Resolutions, videoResolutions = videoResolutions,
             )
             else -> PhotoSettings(
                 userPreferences = userPreferences,
@@ -368,6 +370,7 @@ fun VideoSettings(
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     fps60Resolutions: Set<VideoResolution>? = null,
+    videoResolutions: Set<VideoResolution>? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
         if (modeCaps.effectiveLightMode != null) {
@@ -381,18 +384,20 @@ fun VideoSettings(
             )
         }
         if (modeCaps.showsVideoQualitySettings) {
+            val resolution = VideoStreamPolicy.recordedResolution(videoResolutions, userPreferences.videoResolution)
             SettingRowWithIcons(
                 label = "Resolution",
-                value = if (userPreferences.videoResolution == VideoResolution.RES_4K) "4K (Ultra HD)" else "1080p (Full HD)",
-                currentValue = userPreferences.videoResolution,
-                options = VideoResolution.entries,
+                value = if (resolution == VideoResolution.RES_4K) "4K (Ultra HD)" else "1080p (Full HD)",
+                caption = if (videoResolutions != null && VideoResolution.RES_4K !in videoResolutions) "This camera doesn't offer 4K" else null,
+                currentValue = resolution,
+                options = VideoResolution.entries.filter { videoResolutions == null || it in videoResolutions },
                 onOptionSelected = onVideoResolutionChange,
                 optionDescription = { it.value },
                 iconProvider = { res, tint, container ->
                     TextBadge(listOf(if (res == VideoResolution.RES_4K) "4K" else "FHD"), color = tint, contentColor = container)
                 }
             )
-            val offers60 = VideoStreamPolicy.offers60(fps60Resolutions, userPreferences.videoResolution)
+            val offers60 = VideoStreamPolicy.offers60(fps60Resolutions, resolution)
             val shownRate = VideoStreamPolicy.shownFrameRate(userPreferences.videoFrameRate, offers60)
             SettingRowWithIcons(
                 label = "Frame rate",

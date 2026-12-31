@@ -136,6 +136,23 @@ class VideoStreamPolicyTest {
     }
 
     @Test
+    fun fourKIsOfferedOnlyWhereTheCameraRecordsIt() {
+        val only1080 = setOf(VideoResolution.RES_1080P)
+        val upTo1080 = listOf(RecorderQuality.FHD, RecorderQuality.HD, RecorderQuality.SD)
+        // Pixel 10 Pro XL, front: profiles up to 1080p, and larger 16:9 sizes that aren't 4K.
+        assertEquals(only1080, VideoStreamPolicy.videoResolutions(upTo1080, listOf(3264 to 1836, 1920 to 1080)))
+        assertEquals(VideoResolution.entries.toSet(), VideoStreamPolicy.videoResolutions(RecorderQuality.entries, listOf(3840 to 2160)))
+        // No profiles: recorded through Camera2 at the largest size.
+        assertEquals(VideoResolution.entries.toSet(), VideoStreamPolicy.videoResolutions(emptyList(), listOf(3840 to 2160, 1920 to 1080)))
+        assertEquals(only1080, VideoStreamPolicy.videoResolutions(emptyList(), listOf(1920 to 1080)))
+
+        assertEquals(VideoResolution.RES_1080P, VideoStreamPolicy.recordedResolution(only1080, VideoResolution.RES_4K))
+        assertEquals(VideoResolution.RES_1080P, VideoStreamPolicy.recordedResolution(VideoResolution.entries.toSet(), VideoResolution.RES_1080P))
+        assertEquals(VideoResolution.RES_4K, VideoStreamPolicy.recordedResolution(VideoResolution.entries.toSet(), VideoResolution.RES_4K))
+        assertEquals(VideoResolution.RES_4K, VideoStreamPolicy.recordedResolution(null, VideoResolution.RES_4K))
+    }
+
+    @Test
     fun sixtyFpsIsOfferedOnlyWhereTheCameraRecordsIt() {
         val fhd = LensVideoStream(1920, 1080, 16_666_666L)
         val slow4k = LensVideoStream(3840, 2160, 33_333_333L)

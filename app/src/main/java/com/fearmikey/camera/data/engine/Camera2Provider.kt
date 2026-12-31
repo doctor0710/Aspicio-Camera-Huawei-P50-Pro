@@ -325,6 +325,7 @@ class Camera2Provider(
             zoomPresets = ZoomPresets.compute(cameraManager, cameraId, zoomRange.lower, zoomRange.upper, isFront, labelScale),
             zoomLabelScale = labelScale,
             fps60Resolutions = FrameRateSupport.of(cameraId, characteristics),
+            videoResolutions = VideoResolutionSupport.of(cameraId, characteristics),
         )
     }
 
