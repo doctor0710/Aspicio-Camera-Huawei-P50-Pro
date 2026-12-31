@@ -1,0 +1,9 @@
+• 60 fps video really records 60 fps, now also on Fairphone 6
+• Save to an SD card, and choose a folder per mode
+• External mics and an adjustable mic level
+• Square (1:1) photos
+• AV1 video and Opus audio as options
+• Notifications stay silent while you record or take a photo
+• Better page finding in Page Scan (was Scan)
+• 4K and 60 fps are only offered where the camera has them
+• Fixed: Astro sessions stopping early, slow motion freezing after a recording
