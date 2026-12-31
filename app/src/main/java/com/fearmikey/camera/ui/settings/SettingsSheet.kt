@@ -56,7 +56,6 @@ fun SettingsSheet(
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
-    onRecordAudioToggle: (Boolean) -> Unit,
     onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
@@ -82,7 +81,7 @@ fun SettingsSheet(
             userPreferences, modeCaps,
             onAspectRatioChange, onTimerChange, onLightModeChange, onMacroFocusChange, onZoomEnhanceToggle,
             onResolutionChange, onSaveModeChange, onVideoResolutionChange, onVideoStabilizationChange,
-            onVideoFrameRateChange, onHdrToggle, onRecordAudioToggle, onMicLevelChange,
+            onVideoFrameRateChange, onHdrToggle, onMicLevelChange,
             onGridModeChange, onLevelerToggle, onLocationTaggingToggle,
             onFullSettingsClick, fps60Resolutions,
         )
@@ -105,7 +104,6 @@ fun SettingsSheetContent(
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
-    onRecordAudioToggle: (Boolean) -> Unit,
     onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
@@ -166,7 +164,6 @@ fun SettingsSheetContent(
                     onResolutionChange = onResolutionChange,
                     onSaveModeChange = onSaveModeChange,
                     onHdrToggle = onHdrToggle,
-                    onRecordAudioToggle = onRecordAudioToggle,
                     onMicLevelChange = onMicLevelChange,
                     onGridModeChange = onGridModeChange,
                     onLevelerToggle = onLevelerToggle,
@@ -190,7 +187,6 @@ fun SettingsSheetContent(
                 onResolutionChange = onResolutionChange,
                 onSaveModeChange = onSaveModeChange,
                 onHdrToggle = onHdrToggle,
-                onRecordAudioToggle = onRecordAudioToggle,
                 onMicLevelChange = onMicLevelChange,
                 onGridModeChange = onGridModeChange,
                 onLevelerToggle = onLevelerToggle,
@@ -444,22 +440,12 @@ fun MoreSettings(
     onResolutionChange: (ResolutionMode) -> Unit,
     onSaveModeChange: (ImageSaveMode) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
-    onRecordAudioToggle: (Boolean) -> Unit,
     onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-        if (modeCaps.showsVideoQualitySettings) {
-            ToggleIconRow(
-                label = "Record audio",
-                checked = userPreferences.recordAudio,
-                offIcon = Icons.Default.MicOff,
-                onIcon = Icons.Default.Mic,
-                onCheckedChange = onRecordAudioToggle,
-            )
-        }
         if (modeCaps.showsMicLevel) {
             MicLevelRow(userPreferences.micLevelDb, applies = modeCaps.micLevelApplies, onChange = onMicLevelChange)
         }
@@ -697,7 +683,7 @@ private fun PhotoSettingsSheetPreview() {
             val prefs = UserPreferences(timer = TimerMode.SEC_3, lightMode = LightMode.AUTO_NIGHT_SIGHT)
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.PHOTO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }
@@ -712,7 +698,7 @@ private fun MoreSettingsPreview() {
             Box(Modifier.padding(16.dp)) {
                 MoreSettings(
                     prefs, ModeCapabilities.forMode(CameraMode.PHOTO, isFrontCamera = false, prefs),
-                    {}, {}, {}, {}, {}, {}, {}, {},
+                    {}, {}, {}, {}, {}, {}, {},
                 )
             }
         }
@@ -727,7 +713,7 @@ private fun SlowMotionSettingsSheetPreview() {
             val prefs = UserPreferences()
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.SLOW_MO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }
@@ -741,7 +727,7 @@ private fun VideoSettingsSheetPreview() {
             val prefs = UserPreferences()
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.VIDEO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }

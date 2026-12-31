@@ -71,7 +71,7 @@ data class ModeCapabilities(
     /** Photo-only rows in the quick settings sheet (HDR, resolution, file format). */
     val showsPhotoOutputSettings: Boolean,
     /**
-     * Video resolution, frame rate, stabilization and audio apply (CameraX Video only; slow
+     * Video resolution, frame rate and stabilization apply (CameraX Video only; slow
      * motion and time lapse record silently at their own size and rate).
      */
     val showsVideoQualitySettings: Boolean,
