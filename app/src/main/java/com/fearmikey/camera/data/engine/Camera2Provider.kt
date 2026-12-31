@@ -76,6 +76,8 @@ import com.fearmikey.camera.domain.model.NightTestSeries
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.RawFallback
+import com.fearmikey.camera.domain.model.RawPhotoFailed
 import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
@@ -2252,6 +2254,21 @@ class Camera2Provider(
     // Still capture (RAW + JPEG / manual controls)
     // ---------------------------------------------------------------------
 
+    private val rawFallback = RawFallback()
+    @Volatile private var rawSkippedListener: (() -> Unit)? = null
+
+    override fun setOnRawSkippedListener(listener: () -> Unit) {
+        rawSkippedListener = listener
+    }
+
+    /** RAW + JPEG has failed at this lens and zoom before: take a JPEG right away. */
+    fun skipsRaw(): Boolean {
+        val zoom = currentZoomRatio
+        if (zoom >= 1f) return false
+        val id = findCameraId(currentCameraSelector) ?: return false
+        return synchronized(rawFallback) { rawFallback.skipsRaw(id, zoom) }
+    }
+
     private fun captureStill(camera: CameraDevice, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val chars = characteristics(camera)
         // The camera's own JPEG is saved as is when it already has the viewfinder's shape;
@@ -2275,7 +2292,9 @@ class Camera2Provider(
         var rawImage: Image? = null
         var rawResult: TotalCaptureResult? = null
         var rawDone = rawReader == null
+        var rawDeadline: Runnable? = null
         val cleanup = {
+            rawDeadline?.let { backgroundHandler?.removeCallbacks(it) }
             jpegReader.close()
             rawReader?.close()
             warmup.release()
@@ -2321,6 +2340,21 @@ class Camera2Provider(
             maybeFinish()
         }, backgroundHandler)
 
+        // Some cameras accept the request and never deliver the photo (RawFallback).
+        val zoom = currentZoomRatio
+        if (rawReader != null) rawDeadline = Runnable {
+            synchronized(rawFallback) { rawFallback.stalled(camera.id, zoom) }
+            val uri = jpegUri
+            Log.w(TAG, "RAW + JPEG: no ${if (uri != null) "RAW" else "photo"} from camera ${camera.id} at ${zoom}x, giving up on it")
+            cleanup()
+            if (uri != null) {
+                onSuccess(uri)
+                rawSkippedListener?.invoke()
+            } else {
+                onError(RawPhotoFailed("The camera didn't deliver the RAW + JPEG photo"))
+            }
+        }
+
         val surfaces = listOfNotNull(warmup, jpegReader.surface, rawReader?.surface)
         createSession(camera, surfaces, displayP3 = p3, onConfigured = { session ->
             warmUp(camera, session, warmup) { _ ->
@@ -2349,9 +2383,16 @@ class Camera2Provider(
 
                         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
                             cleanup()
-                            onError(Exception("Capture failed: ${failure.reason}"))
+                            val message = "Capture failed: ${failure.reason}"
+                            // Not when the session was closed on purpose (REASON_FLUSHED).
+                            val rawFailed = rawReader != null && failure.reason == CaptureFailure.REASON_ERROR
+                            onError(if (rawFailed) RawPhotoFailed(message) else Exception(message))
                         }
                     }, backgroundHandler)
+                    rawDeadline?.let {
+                        val shutterNs = currentProConfig.shutterSpeedNs.takeIf { isProMode }
+                        backgroundHandler?.postDelayed(it, RawFallback.waitMs(shutterNs))
+                    }
                 } catch (e: Exception) {
                     cleanup()
                     onError(e)
@@ -2359,7 +2400,8 @@ class Camera2Provider(
             }
         }, onFailed = {
             cleanup()
-            onError(Exception("Session configuration failed"))
+            val message = "Session configuration failed"
+            onError(if (rawReader != null) RawPhotoFailed(message) else Exception(message))
         })
     }
 

@@ -19,6 +19,7 @@ import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.RawPhotoFailed
 import com.fearmikey.camera.domain.model.UnderwaterColor
 import com.fearmikey.camera.domain.model.UserPreferences
 
@@ -99,6 +100,14 @@ class HybridCaptureEngine(
             if (shot != null) captureZoomBurst(shot, saved, onError, onTaken) else cameraXProvider.capturePhoto(saved, onError, onTaken)
             return
         }
+        val savedWithoutRaw: (String) -> Unit = { uri ->
+            saved(uri)
+            rawSkippedListener?.invoke()
+        }
+        if (pipeline == CapturePipeline.RAW_STILL && camera2Provider.skipsRaw()) {
+            cameraXProvider.capturePhoto(savedWithoutRaw, onError, onTaken)
+            return
+        }
         val done: (String) -> Unit = { uri ->
             onMain {
                 cameraXProvider.restore()
@@ -108,7 +117,12 @@ class HybridCaptureEngine(
         val failed: (Exception) -> Unit = { error ->
             onMain {
                 cameraXProvider.restore()
-                onError(error)
+                if (error is RawPhotoFailed) {
+                    android.util.Log.w("HybridCaptureEngine", "RAW + JPEG failed; taking a JPEG", error)
+                    cameraXProvider.capturePhotoOnceReady(savedWithoutRaw, onError, onTaken)
+                } else {
+                    onError(error)
+                }
             }
         }
         // These expose for seconds: the sound says that it starts, not that a moment was caught.
@@ -125,6 +139,14 @@ class HybridCaptureEngine(
         }
         // The countdown answers the touch, so its first frame goes ahead of the work on the camera.
         if (pipeline.showsHoldStillUi) afterNextFrame(start) { onError(Exception("Camera closed")) } else start()
+    }
+
+    private var rawSkippedListener: (() -> Unit)? = null
+
+    override fun setOnRawSkippedListener(listener: () -> Unit) {
+        rawSkippedListener = listener
+        // Camera2 reports from its background thread.
+        camera2Provider.setOnRawSkippedListener { onMain(listener) }
     }
 
     /** Ends [afterNextFrame]'s wait without running it (the camera is being let go of). */
