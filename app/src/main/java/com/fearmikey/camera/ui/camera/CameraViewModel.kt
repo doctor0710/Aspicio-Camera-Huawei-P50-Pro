@@ -491,7 +491,8 @@ class CameraViewModel(
         sensorManager?.unregisterListener(this)
         if (_uiState.value.isRecording) stopVideo()
         burstLeft = true
-        captureEngine.stopBurst()
+        burstStop()
+        captureEngine.cancelFocusLight()
         cancelTimer()
         // The camera closes in the background and reopens on continuous autofocus.
         releaseFocus()
@@ -940,6 +941,7 @@ class CameraViewModel(
 
     private fun startTimer(seconds: Int) {
         timerJob?.cancel()
+        captureEngine.endFocusLight()
         _uiState.update { it.copy(timerCountdown = seconds) }
         timerJob = viewModelScope.launch {
             var remaining = seconds
@@ -973,7 +975,21 @@ class CameraViewModel(
         _uiState.update { it.copy(timerCountdown = null) }
     }
 
-    private fun performCapture() {
+    /** The shutter was pressed right after a tap with the focus light: the photo waits for the exposure without it. */
+    private var shutterWaits = false
+
+    private fun afterFocusLight(shoot: () -> Unit) {
+        if (shutterWaits) return
+        shutterWaits = true
+        captureEngine.endFocusLight { cameraStillThere ->
+            shutterWaits = false
+            if (cameraStillThere) shoot()
+        }
+    }
+
+    private fun performCapture() = afterFocusLight(::captureNow)
+
+    private fun captureNow() {
         if (_uiState.value.currentMode == CameraMode.PANORAMA) {
             handlePanoramaCapture()
             return
@@ -1459,6 +1475,15 @@ class CameraViewModel(
     fun burstStart() {
         val state = _uiState.value
         if (state.isRecording || state.isProcessing || timerJob != null || !state.modeCaps.supportsBurst) return
+        burstHeld = true
+        afterFocusLight(::burstNow)
+    }
+
+    /** The finger is still on the shutter. */
+    private var burstHeld = false
+
+    private fun burstNow() {
+        if (_uiState.value.isProcessing) return
         burstLeft = false
         _uiState.update { it.copy(isProcessing = true, burstCount = 0) }
         captureEngine.startBurst(
@@ -1481,9 +1506,14 @@ class CameraViewModel(
                 }
             },
         )
+        // Let go while the burst was waiting to begin: just the first photo.
+        if (!burstHeld) captureEngine.stopBurst()
     }
 
-    fun burstStop() = captureEngine.stopBurst()
+    fun burstStop() {
+        burstHeld = false
+        captureEngine.stopBurst()
+    }
 
     fun quickTakeStart() {
         val state = _uiState.value
@@ -1791,7 +1821,7 @@ class CameraViewModel(
         // While a Camera2 capture or recording has the camera, the viewfinder can't focus.
         val camera2Busy = (state.isProcessing && state.capturePipeline?.usesCamera2 == true) ||
             state.isCamera2Recording
-        if (camera2Busy) return
+        if (camera2Busy || shutterWaits) return
 
         val request = ++focusSeq
         _focusState.value = FocusState(androidx.compose.ui.geometry.Offset(x, y), isPinned = pin)
@@ -1803,7 +1833,11 @@ class CameraViewModel(
             captureEngine.setExposureCompensation(0)
         }
 
-        captureEngine.focusAt(x, y, lock = pin) { focused ->
+        // Not into a photo that is being taken or about to be, and not where the lens or the exposure is
+        // set by hand: then nothing focuses, or the viewfinder doesn't say how dark it is.
+        val manual = state.isProMode && (state.proConfig.hasManualExposure || state.proConfig.focusDistance != null)
+        val light = state.modeCaps.focusLight && timerJob == null && !state.isProcessing && !state.isRecording && !manual
+        captureEngine.focusAt(x, y, lock = pin, light = light) { focused ->
             if (request != focusSeq) return@focusAt
             if (focused) {
                 _focusState.update { it?.copy(status = FocusStatus.FOCUSED) }

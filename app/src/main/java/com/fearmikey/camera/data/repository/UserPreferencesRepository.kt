@@ -35,6 +35,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LIGHT_MODE = stringPreferencesKey("light_mode")
         /** Set once light_mode has been written with the 4-option meaning (see [LightMode]). */
         val LIGHT_MODE_V2 = booleanPreferencesKey("light_mode_v2")
+        val FOCUS_LIGHT = stringPreferencesKey("focus_light")
         val MACRO_FOCUS = stringPreferencesKey("macro_focus")
         val RESOLUTION = stringPreferencesKey("resolution")
         val SAVE_MODE = stringPreferencesKey("save_mode")
@@ -132,6 +133,7 @@ class UserPreferencesRepository(private val context: Context) {
                         mode
                     }
                 },
+                focusLight = enumOr(preferences[PreferencesKeys.FOCUS_LIGHT], FocusLightMode.OFF),
                 // The old default AUTO behaved like Off; enumOr maps it (and anything unknown) to OFF.
                 macroFocus = enumOr(preferences[PreferencesKeys.MACRO_FOCUS], MacroMode.OFF),
                 resolution = enumOr(preferences[PreferencesKeys.RESOLUTION], ResolutionMode.MP_12),
@@ -277,6 +279,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateMirrorSelfies(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.MIRROR_SELFIES] = enabled
+        }
+    }
+
+    suspend fun updateFocusLight(mode: FocusLightMode) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.FOCUS_LIGHT] = mode.name
         }
     }
 
