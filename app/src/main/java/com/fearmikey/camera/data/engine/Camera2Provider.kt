@@ -58,7 +58,6 @@ import com.fearmikey.camera.domain.model.SlowMotion
 import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.LensVideo
 import com.fearmikey.camera.domain.model.LensVideoStream
-import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.MicUse
 import com.fearmikey.camera.domain.model.ModeCapabilities
@@ -328,6 +327,7 @@ class Camera2Provider(
             zoomLabelScale = labelScale,
             fps60Resolutions = FrameRateSupport.of(cameraId, characteristics),
             videoResolutions = VideoResolutionSupport.of(cameraId, characteristics),
+            hasFlashUnit = characteristics[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true,
         )
     }
 
@@ -3013,9 +3013,9 @@ class Camera2Provider(
             }
         }
 
-    /** Video "Flash On" is a torch; CameraX is unbound while Camera2 records, so set it here. */
+    /** Video "Flash On" (or Torch carried over from Photo) is a torch; CameraX is unbound while Camera2 records, so set it here. */
     private fun applyTorch(builder: CaptureRequest.Builder, chars: CameraCharacteristics) {
-        val wanted = currentPrefs.lightMode == LightMode.FLASH && !isFrontCamera &&
+        val wanted = currentPrefs.videoLightOn && !isFrontCamera &&
             chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true
         if (!wanted) return
         builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON
