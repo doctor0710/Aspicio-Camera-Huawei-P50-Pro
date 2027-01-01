@@ -20,6 +20,8 @@ data class UserPreferences(
     val timer: TimerMode = TimerMode.OFF,
     /** Auto Night by default: no flash, dark Photo scenes use the Night pipeline. */
     val lightMode: LightMode = LightMode.AUTO_NIGHT_SIGHT,
+    /** The rear light helps a tap to focus in the dark (see [FocusLight]); off by default. */
+    val focusLight: FocusLightMode = FocusLightMode.OFF,
     val macroFocus: MacroMode = MacroMode.OFF,
     val resolution: ResolutionMode = ResolutionMode.MP_12,
     val saveMode: ImageSaveMode = ImageSaveMode.JPEG,

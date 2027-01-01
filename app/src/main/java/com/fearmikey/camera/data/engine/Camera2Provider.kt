@@ -3182,7 +3182,7 @@ class Camera2Provider(
         shotZoom?.let { currentZoomRatio / it } ?: ExtendedZoom.extraCrop(currentZoomRatio, maxHardwareZoom())
 
     /** Remembers the tap; the next capture meters and focuses there (CameraX reports focus). */
-    override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {
+    override fun focusAt(x: Float, y: Float, lock: Boolean, light: Boolean, onComplete: (Boolean) -> Unit) {
         focusPoint = x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
         lockedFocusDistance = null
     }
@@ -3213,6 +3213,9 @@ class Camera2Provider(
     }
     override fun setFlashMode(flashMode: FlashMode) {}
     override fun setTorchEnabled(enabled: Boolean) {}
+    /** Only CameraX focuses with the light. */
+    override fun endFocusLight(then: (Boolean) -> Unit) = then(true)
+    override fun cancelFocusLight() {}
     override fun playShutterSound() {}
     override fun playTimerTickSound() {}
     override fun playStartRecordingSound() {}

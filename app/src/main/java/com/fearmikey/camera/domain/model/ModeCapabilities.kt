@@ -107,6 +107,8 @@ data class ModeCapabilities(
      * the CameraX 12 MP (binned) photo has it, not full resolution, RAW, HDR or Night.
      */
     val zoomEnhanceApplies: Boolean,
+    /** A tap or long-press in the dark may use the rear light to focus ([FocusLight]). */
+    val focusLight: Boolean,
 ) {
     val isVideo: Boolean get() = CameraModes.isVideo(mode)
 
@@ -134,7 +136,7 @@ data class ModeCapabilities(
          * @param videoViaCamera2 the bound lens has no CameraX recorder profiles, so Video records
          *   through Camera2 (CaptureEngine.videoNeedsCamera2): fixed zoom, no snapshots, and only
          *   exposure compensation among the adjustments, as in Time lapse.
-         * @param hasFlashUnit the rear camera has a light that can stay on; without one Torch isn't offered.
+         * @param hasFlashUnit the rear camera has a light that can stay on; without one Torch and the focus light aren't offered.
          */
         fun forMode(
             mode: CameraMode,
@@ -196,6 +198,7 @@ data class ModeCapabilities(
                     prefs.zoomEnhanceSupport != FeatureSupport.UNAVAILABLE,
                 zoomEnhanceApplies = mode == CameraMode.PHOTO && rear && staticPipeline == CapturePipeline.PHOTO &&
                     prefs.resolution == ResolutionMode.MP_12 && prefs.zoomEnhanceSupport != FeatureSupport.UNAVAILABLE,
+                focusLight = FocusLight.offered(prefs.focusLight, mode, isFrontCamera, hasFlashUnit, effectiveLightMode),
             )
         }
 
