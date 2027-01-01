@@ -343,7 +343,7 @@ class HybridCaptureEngine(
             return
         }
         cameraXProvider.unbind()
-        if (hiddenLensActive) camera2Provider.stopHiddenPreview()
+        // Hidden preview: Camera2 reconfigures its session on the open device (no reopen).
         slowMoActive = true
         camera2Provider.startSlowMoVideo(
             onSuccess = { onMain(onSuccess) },

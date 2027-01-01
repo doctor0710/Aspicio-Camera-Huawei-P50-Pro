@@ -949,9 +949,15 @@ fun CameraScreen(
                 // Presets glide to the new zoom (pinch goes through setZoom).
                 onZoomChanged = { viewModel.selectZoomPreset(it) },
                 zoomTarget = { zoomState.value.target },
-                // During a panorama sweep only the shutter stays; Camera2 recordings (slow
-                // motion, time lapse) fix the zoom when they start.
-                visible = !uiState.isPanoramaCapturing && !(uiState.isRecording && !caps.supportsZoomWhileRecording),
+                // During a panorama sweep only the shutter stays; Camera2 recordings fix the
+                // zoom when they start. An open manual-controls dial still shows for lens
+                // video / time lapse: it replaces the zoom row and the engine applies it live
+                // (recordingRequestResend). Slow motion re-submits high-speed bursts instead
+                // of resending a repeating request, so its dial (Speed / Exposure, and no
+                // shutter-speed selector — supportsManualControls is false there) stays
+                // hidden while recording rather than showing controls that do nothing live.
+                visible = !uiState.isPanoramaCapturing && !(uiState.isRecording && !caps.supportsZoomWhileRecording &&
+                    !(uiState.isProMode && activeProTool != null && uiState.currentMode != CameraMode.SLOW_MO)),
                 portraitAperture = prefs.portraitAperture.takeIf {
                     uiState.currentMode == CameraMode.PORTRAIT && !uiState.isRecording
                 },

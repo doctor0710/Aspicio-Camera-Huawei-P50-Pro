@@ -185,6 +185,10 @@ class Camera2Provider(
     @Volatile private var cameraReadyListener: (() -> Unit)? = null
     /** Bumped by every stop/abort; callbacks of an older start see a new value and back out. */
     private var recordingToken = 0
+    /** Rebuilds the lens-video repeating request live (manual sliders, exposure).
+     * Written on the background thread, read on the main thread by updateManualConfig /
+     * setExposureCompensation, so it must be visible across threads. */
+    @Volatile private var recordingRequestResend: (() -> Unit)? = null
     @Volatile private var recordingPreview: RecordingPreviewTarget? = null
     /** Slow-motion configurations per camera id (static characteristics). */
     private val highSpeedConfigCache = java.util.concurrent.ConcurrentHashMap<String, List<HighSpeedConfig>>()
@@ -292,6 +296,22 @@ class Camera2Provider(
         closeHiddenStillReaders()
         cameraDevice?.close()
         cameraDevice = null
+    }
+
+    /** Closes only the session, keeping the device open (hidden-lens recording reconfigure).
+     * Bumps hiddenPreviewToken first so a preview session still configuring (or a queued
+     * resend) backs out instead of sending a request on the closing session. */
+    private fun closeSessionOnly() {
+        hiddenPreviewToken++
+        try {
+            captureSession?.close()
+        } catch (_: Exception) {
+        }
+        captureSession = null
+        hiddenPreviewSurface?.release()
+        hiddenPreviewSurface = null
+        hiddenPreviewCamera = null
+        closeHiddenStillReaders()
     }
 
     private fun closeHiddenStillReaders() {
@@ -420,61 +440,79 @@ class Camera2Provider(
             closeCamera()
             openCamera(id, { camera ->
                 if (token != hiddenPreviewToken || camera.id != id) { camera.close(); return@openCamera }
-                try {
-                    val chars = characteristics(camera)
-                    val map = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
-                    val sizes = map?.getOutputSizes(SurfaceTexture::class.java).orEmpty()
-                    val size = sizes.filter { it.width <= 1920 && it.height <= 1080 }
-                        .maxByOrNull { it.width * it.height } ?: Size(1280, 720)
-                    val surface = attachRecordingPreview(size, chars)?.also { hiddenPreviewSurface = it }
-                        ?: return@openCamera
-                    hiddenPreviewCamera = camera
-                    // Still readers baked into the preview session (v2): a shutter press is one
-                    // capture on this device, with the preview's AE/AF state. If the stream
-                    // combination fails, onFailed below falls back to the close/reopen path.
-                    val jpegSize = pickSize(chars, ImageFormat.JPEG, Long.MAX_VALUE, preferExact = true)
-                    val wantRaw = currentPrefs.saveMode == ImageSaveMode.RAW_JPEG && supportsRaw(chars)
-                    val rawSize = if (wantRaw) pickSize(chars, ImageFormat.RAW_SENSOR, Long.MAX_VALUE, aspect = null) else null
-                    val p3 = displayP3For(
-                        chars, CapturePipeline.RAW_STILL,
-                        listOfNotNull(PhotoColor.FORMAT_PRIVATE, PhotoColor.FORMAT_JPEG, rawSize?.let { PhotoColor.FORMAT_RAW_SENSOR }),
-                    )
-                    val jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 1)
-                    val rawReader = rawSize?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 1) }
-                    hiddenJpegReader = jpegReader
-                    hiddenRawReader = rawReader
-                    hiddenJpegSize = jpegSize
-                    hiddenRawSize = rawSize
-                    hiddenStillP3 = p3
-                    createSession(
-                        camera,
-                        listOfNotNull(surface, jpegReader.surface, rawReader?.surface),
-                        displayP3 = p3,
-                        onConfigured = { session ->
-                        if (token != hiddenPreviewToken) return@createSession
-                        try {
-                            session.setRepeatingRequest(hiddenPreviewRequest(camera, surface, chars), null, backgroundHandler)
-                            Log.i(TAG, "Hidden lens $id preview started (${size.width}x${size.height})")
-                            ContextCompat.getMainExecutor(context).execute { cameraReadyListener?.invoke() }
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Hidden lens $id preview request failed", e)
-                            closeHiddenStillReaders()
-                            failedHiddenIds.add(id)
-                        }
-                    }, onFailed = {
-                        Log.w(TAG, "Hidden lens $id preview session failed")
-                        closeHiddenStillReaders()
-                        failedHiddenIds.add(id)
-                    })
-                } catch (e: Exception) {
-                    Log.w(TAG, "Hidden lens $id preview setup failed", e)
-                    failedHiddenIds.add(id)
-                }
+                beginHiddenPreviewSession(camera, token)
             }, { e ->
                 Log.w(TAG, "Hidden lens $id failed to open", e)
                 failedHiddenIds.add(id)
             })
         } ?: return
+    }
+
+    /** Builds the hidden preview session (preview + still readers) on an already-open [camera]. */
+    private fun beginHiddenPreviewSession(camera: CameraDevice, token: Int) {
+        val id = camera.id
+        try {
+            val chars = characteristics(camera)
+            val map = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+            val sizes = map?.getOutputSizes(SurfaceTexture::class.java).orEmpty()
+            val size = sizes.filter { it.width <= 1920 && it.height <= 1080 }
+                .maxByOrNull { it.width * it.height } ?: Size(1280, 720)
+            val surface = attachRecordingPreview(size, chars)?.also { hiddenPreviewSurface = it }
+                ?: return
+            hiddenPreviewCamera = camera
+            // Still readers baked into the preview session (v2): a shutter press is one
+            // capture on this device, with the preview's AE/AF state. If the stream
+            // combination fails, onFailed below falls back to the close/reopen path.
+            val jpegSize = pickSize(chars, ImageFormat.JPEG, Long.MAX_VALUE, preferExact = true)
+            val wantRaw = currentPrefs.saveMode == ImageSaveMode.RAW_JPEG && supportsRaw(chars)
+            val rawSize = if (wantRaw) pickSize(chars, ImageFormat.RAW_SENSOR, Long.MAX_VALUE, aspect = null) else null
+            val p3 = displayP3For(
+                chars, CapturePipeline.RAW_STILL,
+                listOfNotNull(PhotoColor.FORMAT_PRIVATE, PhotoColor.FORMAT_JPEG, rawSize?.let { PhotoColor.FORMAT_RAW_SENSOR }),
+            )
+            val jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 1)
+            val rawReader = rawSize?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 1) }
+            hiddenJpegReader = jpegReader
+            hiddenRawReader = rawReader
+            hiddenJpegSize = jpegSize
+            hiddenRawSize = rawSize
+            hiddenStillP3 = p3
+            createSession(
+                camera,
+                listOfNotNull(surface, jpegReader.surface, rawReader?.surface),
+                displayP3 = p3,
+                onConfigured = { session ->
+                    if (token != hiddenPreviewToken) return@createSession
+                    try {
+                        session.setRepeatingRequest(hiddenPreviewRequest(camera, surface, chars), null, backgroundHandler)
+                        Log.i(TAG, "Hidden lens $id preview started (${size.width}x${size.height})")
+                        ContextCompat.getMainExecutor(context).execute { cameraReadyListener?.invoke() }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Hidden lens $id preview request failed", e)
+                        closeHiddenStillReaders()
+                        failedHiddenIds.add(id)
+                    }
+                }, onFailed = {
+                    Log.w(TAG, "Hidden lens $id preview session failed")
+                    closeHiddenStillReaders()
+                    failedHiddenIds.add(id)
+                })
+        } catch (e: Exception) {
+            Log.w(TAG, "Hidden lens $id preview setup failed", e)
+            failedHiddenIds.add(id)
+        }
+    }
+
+    /** Restarts the hidden preview on the still-open device (after a session-only recording close). */
+    private fun startHiddenPreviewInPlace() {
+        val camera = cameraDevice ?: return
+        if (!isHiddenSelector(currentCameraSelector) || findCameraId(currentCameraSelector) != camera.id) return
+        if (recordingPreview == null) return
+        val token = ++hiddenPreviewToken
+        backgroundHandler?.post {
+            if (token != hiddenPreviewToken || cameraDevice !== camera) return@post
+            beginHiddenPreviewSession(camera, token)
+        }
     }
 
     /**
@@ -495,10 +533,16 @@ class Camera2Provider(
         try { done.await(1_000, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
     }
 
-    /** Restarts the hidden preview after a capture/recording released the device. */
+    /** Restarts the hidden preview after a capture/recording released the device (or only its session). */
     fun restoreHiddenPreview() {
         if (isHiddenSelector(currentCameraSelector) && findCameraId(currentCameraSelector) !in failedHiddenIds) {
-            startHiddenPreview()
+            // Device still open (session-only recording close): reconfigure in place, no reopen.
+            val device = cameraDevice
+            if (device != null && findCameraId(currentCameraSelector) == device.id) {
+                startHiddenPreviewInPlace()
+            } else {
+                startHiddenPreview()
+            }
         }
     }
 
@@ -3003,6 +3047,25 @@ class Camera2Provider(
                 )
                 return@post
             }
+            // Hidden lens preview already open on this device: reconfigure the session only,
+            // no close/reopen (the recorder needs its own session, but the device stays).
+            // hiddenPreviewCamera is set before createSession, so it alone proves nothing:
+            // only a configured session (captureSession assigned by its callback, on this
+            // thread) may be closed in place. Otherwise fall through to stopHiddenPreview()
+            // + openCamera, which waits for the device close.
+            val previewCamera = hiddenPreviewCamera
+            if (previewCamera != null && captureSession != null &&
+                previewCamera.id == cameraId && cameraDevice == previewCamera) {
+                closeSessionOnly()
+                when {
+                    timeLapse -> setupTimeLapseRecording(previewCamera, token, onSuccess, onError)
+                    lensVideo -> setupLensVideoRecording(previewCamera, token, onSuccess, onError)
+                    else -> setupHighSpeedRecording(previewCamera, token, onSuccess, onError)
+                }
+                return@post
+            }
+            // A hidden preview on another id must go before opening this one.
+            if (isHiddenSelector(currentCameraSelector) && hiddenPreviewCamera != null) stopHiddenPreview()
             openCamera(cameraId, { camera ->
                 when {
                     token != recordingToken -> {
@@ -3171,6 +3234,17 @@ class Camera2Provider(
                 try {
                     repeat(session, targets)
                     recorder.start()
+                    // Regular sessions can rebuild their repeating request live (manual sliders,
+                    // exposure compensation); high-speed bursts re-submit bursts, so no resend.
+                    if (type == SessionConfiguration.SESSION_REGULAR) {
+                        recordingRequestResend = {
+                            backgroundHandler?.post {
+                                if (token == recordingToken && captureSession == session) {
+                                    runCatching { repeat(session, targets) }
+                                }
+                            }
+                        }
+                    }
                     onSuccess()
                 } catch (e: Exception) {
                     abortSlowMo()
@@ -3364,7 +3438,9 @@ class Camera2Provider(
     /** Background thread. Drops a recording that failed to start: deletes the file, closes the camera. */
     private fun abortSlowMo() {
         recordingToken++
-        closeCamera() // before the recorder, see finishRecording
+        recordingRequestResend = null
+        // Hidden lens: session only, so the preview can restart in place.
+        if (isHiddenSelector(currentCameraSelector)) closeSessionOnly() else closeCamera() // before the recorder, see finishRecording
         mediaRecorder?.release()
         mediaRecorder = null
         externalMics.end()
@@ -3388,12 +3464,14 @@ class Camera2Provider(
     private fun finishRecording(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
         val start = android.os.SystemClock.elapsedRealtime()
         recordingToken++ // a start that is still opening the camera backs out
+        recordingRequestResend = null
         val uri = slowMoUri
         var ok = mediaRecorder != null
         // The camera first: closing it waits until it has let go of its frames. Stopping the recorder
         // takes the surface away from a camera still sending 120 or 240 frames a second; on a Pixel 10
         // Pro XL its driver then hung and crashed, and the viewfinder stood still for seconds.
-        closeCamera()
+        // Hidden lens: session only, so the preview can restart on the still-open device.
+        if (isHiddenSelector(currentCameraSelector)) closeSessionOnly() else closeCamera()
         val closed = android.os.SystemClock.elapsedRealtime()
         try {
             mediaRecorder?.stop()
@@ -3617,6 +3695,12 @@ class Camera2Provider(
 
     override fun updateManualConfig(config: ProConfig) {
         currentProConfig = config
+        // A live recording rebuilds its repeating request with the new manual settings.
+        val resend = recordingRequestResend
+        if (resend != null) {
+            resend()
+            return
+        }
         // Re-send a live hidden-lens preview so manual sliders take effect at once.
         if (hiddenPreviewCamera != null && captureSession != null) setZoom(currentZoomRatio)
     }
@@ -3720,6 +3804,14 @@ class Camera2Provider(
 
     override fun setExposureCompensation(index: Int) {
         exposureIndex = index
+        // A live Camera2 recording (lens video / time lapse) picks the brightness up at once;
+        // otherwise a live hidden-lens preview re-sends its request.
+        val resend = recordingRequestResend
+        if (resend != null) {
+            resend()
+        } else if (hiddenPreviewCamera != null && captureSession != null) {
+            resendHiddenPreviewRequest()
+        }
     }
 
     // Scene analysis runs on the CameraX preview, not here.
