@@ -58,7 +58,6 @@ import com.fearmikey.camera.domain.model.SlowMotion
 import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.LensVideo
 import com.fearmikey.camera.domain.model.LensVideoStream
-import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.MicUse
 import com.fearmikey.camera.domain.model.ModeCapabilities
@@ -77,6 +76,8 @@ import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.CameraModes
+import com.fearmikey.camera.domain.model.RawFallback
+import com.fearmikey.camera.domain.model.RawPhotoFailed
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
@@ -448,6 +449,8 @@ class Camera2Provider(
             // The Pro menu gates ISO/shutter on this (CameraXProvider sets it too).
             supportsManualSensor = supportsManualSensor(characteristics),
             fps60Resolutions = FrameRateSupport.of(cameraId, characteristics),
+            videoResolutions = VideoResolutionSupport.of(cameraId, characteristics),
+            hasFlashUnit = characteristics[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true,
         )
     }
 
@@ -455,20 +458,24 @@ class Camera2Provider(
      * Standalone entry point (HybridCaptureEngine calls [capture] with the pipeline it routed,
      * including Auto Night). Routes with [ModeCapabilities.pipelineFor] like the router does.
      */
-    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =
-        capturePhoto(sceneIsDark = false, onSuccess, onError)
+    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) =
+        capturePhoto(sceneIsDark = false, onSuccess, onError, onTaken)
 
     /** Same as [capturePhoto] but with the router's [sceneIsDark], so Auto Night fires on hidden lenses too. */
-    fun capturePhoto(sceneIsDark: Boolean, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    fun capturePhoto(sceneIsDark: Boolean, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit = {}) {
         val pipeline = ModeCapabilities.pipelineFor(
             currentMode, isFrontCamera, currentPrefs, sceneIsDark,
             manualExposure = isProMode && currentProConfig.hasManualExposure,
         )
-        capture(if (pipeline.usesCamera2) pipeline else CapturePipeline.RAW_STILL, onSuccess, onError)
+        capture(if (pipeline.usesCamera2) pipeline else CapturePipeline.RAW_STILL, onSuccess, onError, onTaken)
     }
 
-    /** Runs one Camera2 still [pipeline] (Night, Long exposure, HDR or RAW + JPEG still). */
-    fun capture(pipeline: CapturePipeline, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    /**
+     * Runs one Camera2 still [pipeline] (Night, Long exposure, HDR or RAW + JPEG still). [onTaken]
+     * (camera thread): the exposure of the photo, or of HDR's first frame, began. Night and Long
+     * exposure don't report it.
+     */
+    fun capture(pipeline: CapturePipeline, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         if (pipeline in setOf(CapturePipeline.VIDEO, CapturePipeline.SLOW_MO, CapturePipeline.TIME_LAPSE)) {
             onError(Exception("Use the record button in video modes."))
             return
@@ -485,8 +492,8 @@ class Camera2Provider(
             when (pipeline) {
                 CapturePipeline.NIGHT -> captureStack(camera, StackKind.NIGHT, ok, err)
                 CapturePipeline.LONG_EXPOSURE -> captureStack(camera, StackKind.LONG_EXPOSURE, ok, err)
-                CapturePipeline.HDR -> captureHdr(camera, ok, err)
-                else -> captureStill(camera, ok, err)
+                CapturePipeline.HDR -> captureHdr(camera, ok, err, onTaken)
+                else -> captureStill(camera, ok, err, onTaken)
             }
         }
     }
@@ -694,15 +701,15 @@ class Camera2Provider(
     private fun photoAspect(): Float? = FrameGeometry.photoAspect(currentPrefs.aspectRatio, viewfinderWOverH)
 
     /**
-     * Output size for [format] of at most [maxPixels] matching the viewfinder ([aspect]), see
-     * [FrameGeometry.pickSize]. [preferExact]: a size of exactly that shape if there is one
-     * (the camera's JPEG is then saved without re-encoding).
+     * Output size for [format] of at most [maxPixels] matching the viewfinder ([aspect]; 4:3 for
+     * the square one), see [FrameGeometry.pickSize]. [preferExact]: a size of exactly that shape
+     * if there is one (the camera's JPEG is then saved without re-encoding, unless it is square).
      */
     private fun pickSize(
         chars: CameraCharacteristics,
         format: Int,
         maxPixels: Long,
-        aspect: Float? = photoAspect(),
+        aspect: Float? = FrameGeometry.captureAspect(currentPrefs.aspectRatio, viewfinderWOverH),
         preferExact: Boolean = false,
     ): Size {
         val sizes = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]?.getOutputSizes(format)
@@ -1972,9 +1979,11 @@ class Camera2Provider(
      * into a [ZoomBurstMerger] on the camera thread. [onCaptured] gets the merger and the JPEG
      * once every frame has arrived or been lost, after the camera is closed; the caller finishes
      * the merge and saves (it owns the merger then). Without the JPEG the burst fails.
-     * [digitalZoom] is the zoom past the lens stop.
+     * [digitalZoom] is the zoom past the lens stop. [onTaken] (camera thread): the photo's exposure began.
      */
-    fun captureZoomBurst(digitalZoom: Float, onCaptured: (ZoomBurstMerger, ByteArray) -> Unit, onError: (Exception) -> Unit) {
+    fun captureZoomBurst(
+        digitalZoom: Float, onCaptured: (ZoomBurstMerger, ByteArray) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit,
+    ) {
         // Set on the camera thread before the first frame; handed over only on success.
         var merger: ZoomBurstMerger? = null
         var photo: ByteArray? = null
@@ -1993,7 +2002,7 @@ class Camera2Provider(
                 merger?.release()
                 onError(e)
             },
-        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, { photo = it }, ok, err) }
+        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, { photo = it }, ok, err, onTaken) }
     }
 
     private fun zoomBurst(
@@ -2003,6 +2012,7 @@ class Camera2Provider(
         onPhoto: (ByteArray) -> Unit,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
+        onTaken: () -> Unit,
     ) {
         val chars = characteristics(camera)
         // The photo is an ordinary 12 MP still; the burst stream only needs the crop's detail.
@@ -2109,6 +2119,10 @@ class Camera2Provider(
                                 lockedFocus(chars)?.let { applyLockedFocus(this, it) }
                             }.build()
                             session.captureBurst(listOf(still) + List(expected) { request }, object : CameraCaptureSession.CaptureCallback() {
+                                override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                                    if (r === still) onTaken()
+                                }
+
                                 override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
                                     // A captured image still arrives at the reader; otherwise count it lost.
                                     if (f.wasImageCaptured()) return
@@ -2143,7 +2157,7 @@ class Camera2Provider(
     // HDR
     // ---------------------------------------------------------------------
 
-    private fun captureHdr(camera: CameraDevice, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    private fun captureHdr(camera: CameraDevice, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val chars = characteristics(camera)
         val size = pickSize(chars, ImageFormat.JPEG, MAX_HDR_PIXELS)
         val rotation = outputRotation(chars)
@@ -2266,6 +2280,10 @@ class Camera2Provider(
                         }.build()
                     }
                     session.captureBurst(requests, object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+                            if (r === requests.first()) onTaken()
+                        }
+
                         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
                             // Only a lost image matters: failed metadata with the image captured
                             // still delivers the JPEG (CamX drivers fail metadata routinely).
@@ -2363,10 +2381,25 @@ class Camera2Provider(
     // Still capture (RAW + JPEG / manual controls)
     // ---------------------------------------------------------------------
 
-    private fun captureStill(camera: CameraDevice, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    private val rawFallback = RawFallback()
+    @Volatile private var rawSkippedListener: (() -> Unit)? = null
+
+    override fun setOnRawSkippedListener(listener: () -> Unit) {
+        rawSkippedListener = listener
+    }
+
+    /** RAW + JPEG has failed at this lens and zoom before: take a JPEG right away. */
+    fun skipsRaw(): Boolean {
+        val zoom = currentZoomRatio
+        if (zoom >= 1f) return false
+        val id = findCameraId(currentCameraSelector) ?: return false
+        return synchronized(rawFallback) { rawFallback.skipsRaw(id, zoom) }
+    }
+
+    private fun captureStill(camera: CameraDevice, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val chars = characteristics(camera)
         // The camera's own JPEG is saved as is when it already has the viewfinder's shape;
-        // otherwise (e.g. the full-screen ratio) it is cropped in finishJpeg. The DNG keeps the
+        // otherwise (the full-screen and square ratios) it is cropped in finishJpeg. The DNG keeps the
         // whole sensor: RAW editors crop.
         val jpegSize = pickSize(chars, ImageFormat.JPEG, Long.MAX_VALUE, preferExact = true)
         val wantRaw = currentPrefs.saveMode == ImageSaveMode.RAW_JPEG && supportsRaw(chars)
@@ -2386,7 +2419,9 @@ class Camera2Provider(
         var rawImage: Image? = null
         var rawResult: TotalCaptureResult? = null
         var rawDone = rawReader == null
+        var rawDeadline: Runnable? = null
         val cleanup = {
+            rawDeadline?.let { backgroundHandler?.removeCallbacks(it) }
             jpegReader.close()
             rawReader?.close()
             warmup.release()
@@ -2432,6 +2467,21 @@ class Camera2Provider(
             maybeFinish()
         }, backgroundHandler)
 
+        // Some cameras accept the request and never deliver the photo (RawFallback).
+        val zoom = currentZoomRatio
+        if (rawReader != null) rawDeadline = Runnable {
+            synchronized(rawFallback) { rawFallback.stalled(camera.id, zoom) }
+            val uri = jpegUri
+            Log.w(TAG, "RAW + JPEG: no ${if (uri != null) "RAW" else "photo"} from camera ${camera.id} at ${zoom}x, giving up on it")
+            cleanup()
+            if (uri != null) {
+                onSuccess(uri)
+                rawSkippedListener?.invoke()
+            } else {
+                onError(RawPhotoFailed("The camera didn't deliver the RAW + JPEG photo"))
+            }
+        }
+
         val surfaces = listOfNotNull(warmup, jpegReader.surface, rawReader?.surface)
         createSession(camera, surfaces, displayP3 = p3, onConfigured = { session ->
             warmUp(camera, session, warmup) { _ ->
@@ -2451,6 +2501,8 @@ class Camera2Provider(
                         applyProConfig(this)
                     }.build()
                     session.capture(request, object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) = onTaken()
+
                         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                             rawResult = result
                             maybeFinish()
@@ -2458,9 +2510,16 @@ class Camera2Provider(
 
                         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
                             cleanup()
-                            onError(Exception("Capture failed: ${failure.reason}"))
+                            val message = "Capture failed: ${failure.reason}"
+                            // Not when the session was closed on purpose (REASON_FLUSHED).
+                            val rawFailed = rawReader != null && failure.reason == CaptureFailure.REASON_ERROR
+                            onError(if (rawFailed) RawPhotoFailed(message) else Exception(message))
                         }
                     }, backgroundHandler)
+                    rawDeadline?.let {
+                        val shutterNs = currentProConfig.shutterSpeedNs.takeIf { isProMode }
+                        backgroundHandler?.postDelayed(it, RawFallback.waitMs(shutterNs))
+                    }
                 } catch (e: Exception) {
                     cleanup()
                     onError(e)
@@ -2468,7 +2527,8 @@ class Camera2Provider(
             }
         }, onFailed = {
             cleanup()
-            onError(Exception("Session configuration failed"))
+            val message = "Session configuration failed"
+            onError(if (rawReader != null) RawPhotoFailed(message) else Exception(message))
         })
     }
 
@@ -2708,10 +2768,12 @@ class Camera2Provider(
 
     /**
      * MediaRecorder writing [size] video at 30 fps (silent unless [withAudio]) into a new pending
-     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC and the encoder hardware
-     * handles [size] at [operatingFps] (frames the encoder takes per second), as HEVC at a lower
-     * rate (VideoEncodingPolicy). Audio zoom applies to recordings with sound.
+     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC or AV1 and the encoder
+     * hardware handles [size] at [operatingFps] (frames the encoder takes per second), as that at a
+     * lower rate (VideoEncodingPolicy). MediaRecorder's MP4 files don't take Opus: the sound
+     * is always AAC. Audio zoom applies to recordings with sound.
      */
+    @android.annotation.SuppressLint("InlinedApi") // AV1: VideoEncoders.supports is false before Android 14
     private fun prepareRecorder(
         kind: MediaKind,
         prefix: String,
@@ -2722,10 +2784,9 @@ class Camera2Provider(
         withAudio: Boolean = false,
         configure: MediaRecorder.() -> Unit = {},
     ): MediaRecorder {
-        val codec = VideoEncodingPolicy.codecFor(
-            currentPrefs.videoCodec,
-            currentPrefs.videoCodec == VideoCodec.HEVC && HevcEncoders.supports(size.width, size.height, operatingFps),
-        )
+        val codec = VideoEncodingPolicy.codecFor(currentPrefs.videoCodec) {
+            VideoEncoders.supports(it, size.width, size.height, operatingFps)
+        }
         Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
             if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
         val video = mediaSaver.openVideo(kind, prefix) ?: throw IllegalStateException("Unable to create video entry")
@@ -2741,7 +2802,11 @@ class Camera2Provider(
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setVideoEncoder(
-                if (codec.codec == VideoCodec.HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264
+                when (codec.codec) {
+                    VideoCodec.HEVC -> MediaRecorder.VideoEncoder.HEVC
+                    VideoCodec.AV1 -> MediaRecorder.VideoEncoder.AV1
+                    VideoCodec.H264 -> MediaRecorder.VideoEncoder.H264
+                }
             )
             if (withAudio) {
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -3148,9 +3213,9 @@ class Camera2Provider(
             }
         }
 
-    /** Video "Flash On" is a torch; CameraX is unbound while Camera2 records, so set it here. */
+    /** Video "Flash On" (or Torch carried over from Photo) is a torch; CameraX is unbound while Camera2 records, so set it here. */
     private fun applyTorch(builder: CaptureRequest.Builder, chars: CameraCharacteristics) {
-        val wanted = currentPrefs.lightMode == LightMode.FLASH && !isFrontCamera &&
+        val wanted = currentPrefs.videoLightOn && !isFrontCamera &&
             chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true
         if (!wanted) return
         builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON
@@ -3189,7 +3254,7 @@ class Camera2Provider(
     // CameraXProvider decides this (HybridCaptureEngine asks it); Camera2 records whatever it is given.
     override val videoNeedsCamera2: Boolean get() = false
 
-    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         onError(UnsupportedOperationException("Video snapshot not supported during slow motion"))
     }
 
@@ -3341,7 +3406,7 @@ class Camera2Provider(
         shotZoom?.let { currentZoomRatio / it } ?: ExtendedZoom.extraCrop(currentZoomRatio, maxHardwareZoom())
 
     /** Remembers the tap; the next capture meters and focuses there (CameraX reports focus). */
-    override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {
+    override fun focusAt(x: Float, y: Float, lock: Boolean, light: Boolean, onComplete: (Boolean) -> Unit) {
         focusPoint = x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
         lockedFocusDistance = null
     }
@@ -3372,6 +3437,9 @@ class Camera2Provider(
     }
     override fun setFlashMode(flashMode: FlashMode) {}
     override fun setTorchEnabled(enabled: Boolean) {}
+    /** Only CameraX focuses with the light. */
+    override fun endFocusLight(then: (Boolean) -> Unit) = then(true)
+    override fun cancelFocusLight() {}
     override fun playShutterSound() {}
     override fun playTimerTickSound() {}
     override fun playStartRecordingSound() {}

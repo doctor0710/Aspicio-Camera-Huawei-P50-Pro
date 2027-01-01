@@ -69,6 +69,12 @@ class CameraViewModel(
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
     /**
+     * Torch was picked in a photo mode. Kept here and not in the settings, so the light never comes
+     * on by itself: a new start and leaving the app ([onStop]) both begin with Off.
+     */
+    private val torchPicked = MutableStateFlow(false)
+
+    /**
      * Live zoom, separate from [uiState] because it changes every frame while pinching or
      * gliding (collecting it doesn't recompose the whole screen). Read `.value` for the latest.
      */
@@ -212,6 +218,7 @@ class CameraViewModel(
         captureEngine.setOnPortraitFacesListener { frame -> _portraitFaces.value = frame }
         captureEngine.setOnSensorFacesListener { faces -> _sensorFaces.value = faces }
         captureEngine.setOnDocumentListener { frame -> _documentFrame.value = frame }
+        captureEngine.setOnRawSkippedListener { showMessage("The camera gave no RAW here. Saved as JPEG only", 5000) }
         captureEngine.setOnCaptureHandedOffListener {
             // The frame is captured and its photo is finished in the background (Portrait): the
             // shutter is free again, and the thumbnail shows that something is still coming.
@@ -310,7 +317,6 @@ class CameraViewModel(
     fun updateHdrVideo(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrVideo(enabled) }
     fun updateOptimizeFps(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateOptimizeFps(enabled) }
     fun updateAudioZoom(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateAudioZoom(enabled) }
-    fun updateRecordAudio(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRecordAudio(enabled) }
     fun updateMicLevel(db: Int) = viewModelScope.launch { userPreferencesRepository.updateMicLevel(db) }
     fun updatePortraitAperture(fNumber: Float) = viewModelScope.launch { userPreferencesRepository.updatePortraitAperture(fNumber) }
     fun updateSlowMotionFps(fps: Int) = viewModelScope.launch { userPreferencesRepository.updateSlowMotionFps(fps) }
@@ -335,6 +341,8 @@ class CameraViewModel(
         _uiState.update {
             val withCaps = it.copy(capabilities = capabilities, videoViaCamera2 = captureEngine.videoNeedsCamera2)
             withCaps.copy(
+                // Kept while the front camera is open, so Torch is still there after flipping back.
+                hasFlashUnit = if (it.isFrontCamera || capabilities == null) it.hasFlashUnit else capabilities.hasFlashUnit,
                 zoomPresets = zoomPolicy(withCaps).presets,
                 zoomLabelScale = capabilities?.zoomLabelScale ?: 1f,
             )
@@ -379,14 +387,13 @@ class CameraViewModel(
             quickTakeActive = true
             startVideo()
         }
+        // A lens without a light: Torch ends here instead of coming back on a later lens.
+        if (capabilities != null && !_uiState.value.hasFlashUnit) torchPicked.value = false
         applyTorch()
     }
 
-    /** In video modes, "Flash On" means a continuous torch (rear camera only). */
-    private fun applyTorch() {
-        val caps = _uiState.value.modeCaps
-        captureEngine.setTorchEnabled(caps.flashIsTorch && caps.effectiveLightMode == LightMode.FLASH)
-    }
+    /** The rear light follows the flash setting: Torch in photo modes, "On" in video modes. */
+    private fun applyTorch() = captureEngine.setTorchEnabled(_uiState.value.modeCaps.torchOn)
 
     /**
      * Keeps state consistent with what the current mode supports: the manual controls panel
@@ -405,8 +412,8 @@ class CameraViewModel(
 
     /**
      * Quick flash toggle in the top bar, cycling through what this mode offers
-     * (ModeCapabilities.lightModes): Photo Off -> Auto Night -> Auto flash -> On, Portrait
-     * without Auto Night, video modes torch Off <-> On.
+     * (ModeCapabilities.lightModes): Photo Off -> Auto Night -> Auto flash -> On -> Torch,
+     * Portrait and Page Scan without Auto Night, video modes torch Off <-> On.
      */
     fun cycleFlash() {
         val next = _uiState.value.modeCaps.nextLightMode() ?: return
@@ -465,8 +472,10 @@ class CameraViewModel(
      * The app left the screen (full settings, another app, screen off). The camera closes and
      * reopens at 1x, so a zoom picked before would only live on in the zoom row: start over at
      * the mode's starting zoom instead (what the engine reapplies when the camera reopens).
+     * Torch goes back to Off, so coming back never turns the light on.
      */
     fun onStop() {
+        torchPicked.value = false
         // The camera is taken away in the background: end an Astro session cleanly (its frames stay).
         stopAstroSession()
         cancelZoomMove()
@@ -482,7 +491,8 @@ class CameraViewModel(
         sensorManager?.unregisterListener(this)
         if (_uiState.value.isRecording) stopVideo()
         burstLeft = true
-        captureEngine.stopBurst()
+        burstStop()
+        captureEngine.cancelFocusLight()
         cancelTimer()
         // The camera closes in the background and reopens on continuous autofocus.
         releaseFocus()
@@ -490,7 +500,9 @@ class CameraViewModel(
 
     private fun observePreferences() {
         viewModelScope.launch {
-            userPreferencesRepository.userPreferencesFlow.collect { prefs ->
+            combine(userPreferencesRepository.userPreferencesFlow, torchPicked) { prefs, torch ->
+                if (torch) prefs.copy(lightMode = LightMode.TORCH) else prefs
+            }.collect { prefs ->
                 val prevShowLeveler = _uiState.value.userPreferences.showLeveler
                 _uiState.update { it.copy(userPreferences = prefs, preferencesLoaded = true) }
                 captureEngine.applySettings(prefs)
@@ -540,6 +552,7 @@ class CameraViewModel(
     }
 
     fun updateLightMode(mode: LightMode) {
+        torchPicked.value = mode == LightMode.TORCH
         viewModelScope.launch { userPreferencesRepository.updateLightMode(mode) }
     }
 
@@ -928,6 +941,7 @@ class CameraViewModel(
 
     private fun startTimer(seconds: Int) {
         timerJob?.cancel()
+        captureEngine.endFocusLight()
         _uiState.update { it.copy(timerCountdown = seconds) }
         timerJob = viewModelScope.launch {
             var remaining = seconds
@@ -935,9 +949,10 @@ class CameraViewModel(
             while (remaining > 0) {
                 captureEngine.playTimerTickSound()
                 if (timerLightEnabled) {
-                    captureEngine.setTorchEnabled(enabled = true)
+                    // With the light already on, the blink is a short gap instead.
+                    captureEngine.setTorchEnabled(!_uiState.value.modeCaps.torchOn)
                     delay(100.milliseconds)
-                    captureEngine.setTorchEnabled(enabled = false)
+                    applyTorch()
                     delay(900.milliseconds)
                 } else {
                     delay(1000.milliseconds)
@@ -951,12 +966,30 @@ class CameraViewModel(
     }
 
     private fun cancelTimer() {
-        timerJob?.cancel()
-        timerJob = null
+        if (timerJob != null) {
+            timerJob?.cancel()
+            timerJob = null
+            // It may have stopped in the middle of a timer light blink.
+            applyTorch()
+        }
         _uiState.update { it.copy(timerCountdown = null) }
     }
 
-    private fun performCapture() {
+    /** The shutter was pressed right after a tap with the focus light: the photo waits for the exposure without it. */
+    private var shutterWaits = false
+
+    private fun afterFocusLight(shoot: () -> Unit) {
+        if (shutterWaits) return
+        shutterWaits = true
+        captureEngine.endFocusLight { cameraStillThere ->
+            shutterWaits = false
+            if (cameraStillThere) shoot()
+        }
+    }
+
+    private fun performCapture() = afterFocusLight(::captureNow)
+
+    private fun captureNow() {
         if (_uiState.value.currentMode == CameraMode.PANORAMA) {
             handlePanoramaCapture()
             return
@@ -991,9 +1024,11 @@ class CameraViewModel(
         // True when this capture still holds the shutter; false when it was handed off (the
         // shutter state may belong to a later capture by now, so only the pending count changes).
         fun finishHoldingShutter(): Boolean = (activeCapture === capture).also { if (it) activeCapture = null }
-        captureEngine.playShutterSound()
+        val shutterSound = ShutterSound(captureEngine::playShutterSound)
         captureEngine.capturePhoto(
+            onTaken = shutterSound::onTaken,
             onSuccess = { uriString ->
+                shutterSound.onSuccess()
                 val uri = uriString.toUri()
                 val heldShutter = finishHoldingShutter()
                 _uiState.update {
@@ -1111,9 +1146,11 @@ class CameraViewModel(
         // The volume key still reaches here while the review is open: one scan at a time.
         if (_uiState.value.scanReview != null) return
         _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN) }
-        captureEngine.playShutterSound()
+        val shutterSound = ShutterSound(captureEngine::playShutterSound)
         captureEngine.captureDocument(
+            onTaken = shutterSound::onTaken,
             onCaptured = { photo, document ->
+                shutterSound.onSuccess()
                 val corners = document?.corners
                 val certain = document?.certain == true
                 val filter = _uiState.value.userPreferences.scanFilter
@@ -1395,9 +1432,13 @@ class CameraViewModel(
 
     fun takePhotoDuringVideo() {
         if (!_uiState.value.modeCaps.supportsVideoSnapshot) return
-        captureEngine.playShutterSound()
+        val shutterSound = ShutterSound(captureEngine::playShutterSound)
         captureEngine.captureVideoSnapshot(
-            onSuccess = { uriString -> _uiState.update { it.copy(lastCapturedUri = uriString.toUri()) } },
+            onTaken = shutterSound::onTaken,
+            onSuccess = { uriString ->
+                shutterSound.onSuccess()
+                _uiState.update { it.copy(lastCapturedUri = uriString.toUri()) }
+            },
             onError = { showMessage("Snapshot not available") },
         )
     }
@@ -1434,6 +1475,15 @@ class CameraViewModel(
     fun burstStart() {
         val state = _uiState.value
         if (state.isRecording || state.isProcessing || timerJob != null || !state.modeCaps.supportsBurst) return
+        burstHeld = true
+        afterFocusLight(::burstNow)
+    }
+
+    /** The finger is still on the shutter. */
+    private var burstHeld = false
+
+    private fun burstNow() {
+        if (_uiState.value.isProcessing) return
         burstLeft = false
         _uiState.update { it.copy(isProcessing = true, burstCount = 0) }
         captureEngine.startBurst(
@@ -1456,9 +1506,14 @@ class CameraViewModel(
                 }
             },
         )
+        // Let go while the burst was waiting to begin: just the first photo.
+        if (!burstHeld) captureEngine.stopBurst()
     }
 
-    fun burstStop() = captureEngine.stopBurst()
+    fun burstStop() {
+        burstHeld = false
+        captureEngine.stopBurst()
+    }
 
     fun quickTakeStart() {
         val state = _uiState.value
@@ -1766,7 +1821,7 @@ class CameraViewModel(
         // While a Camera2 capture or recording has the camera, the viewfinder can't focus.
         val camera2Busy = (state.isProcessing && state.capturePipeline?.usesCamera2 == true) ||
             state.isCamera2Recording
-        if (camera2Busy) return
+        if (camera2Busy || shutterWaits) return
 
         val request = ++focusSeq
         _focusState.value = FocusState(androidx.compose.ui.geometry.Offset(x, y), isPinned = pin)
@@ -1778,7 +1833,11 @@ class CameraViewModel(
             captureEngine.setExposureCompensation(0)
         }
 
-        captureEngine.focusAt(x, y, lock = pin) { focused ->
+        // Not into a photo that is being taken or about to be, and not where the lens or the exposure is
+        // set by hand: then nothing focuses, or the viewfinder doesn't say how dark it is.
+        val manual = state.isProMode && (state.proConfig.hasManualExposure || state.proConfig.focusDistance != null)
+        val light = state.modeCaps.focusLight && timerJob == null && !state.isProcessing && !state.isRecording && !manual
+        captureEngine.focusAt(x, y, lock = pin, light = light) { focused ->
             if (request != focusSeq) return@focusAt
             if (focused) {
                 _focusState.update { it?.copy(status = FocusStatus.FOCUSED) }

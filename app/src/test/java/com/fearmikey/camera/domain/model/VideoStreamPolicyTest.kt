@@ -102,9 +102,28 @@ class VideoStreamPolicyTest {
         for (chosen in AspectRatio.entries) {
             for (mode in CameraMode.entries) {
                 val video = mode == CameraMode.VIDEO || mode == CameraMode.SLOW_MO || mode == CameraMode.TIME_LAPSE
-                assertEquals("$mode", if (video) AspectRatio.RATIO_16_9 else chosen, VideoStreamPolicy.viewfinderShape(mode, chosen))
+                val wholePicture = mode == CameraMode.SCAN || mode == CameraMode.PANORAMA || mode == CameraMode.ASTRO
+                val expected = when {
+                    video -> AspectRatio.RATIO_16_9
+                    chosen == AspectRatio.RATIO_1_1 && wholePicture -> AspectRatio.RATIO_4_3
+                    else -> chosen
+                }
+                assertEquals("$mode", expected, VideoStreamPolicy.viewfinderShape(mode, chosen))
             }
         }
+    }
+
+    @Test
+    fun theFrameTurnsWideWithTheStreamAndFullScreenStays() {
+        for (chosen in listOf(AspectRatio.RATIO_4_3, AspectRatio.RATIO_1_1)) {
+            // Video is picked, its stream isn't there yet; then it is; back in Photo it is still there.
+            assertEquals(chosen, VideoStreamPolicy.viewfinderFrame(CameraMode.VIDEO, chosen, wideStream = false))
+            assertEquals(AspectRatio.RATIO_16_9, VideoStreamPolicy.viewfinderFrame(CameraMode.VIDEO, chosen, wideStream = true))
+            assertEquals(AspectRatio.RATIO_16_9, VideoStreamPolicy.viewfinderFrame(CameraMode.PHOTO, chosen, wideStream = true))
+            assertEquals(chosen, VideoStreamPolicy.viewfinderFrame(CameraMode.PHOTO, chosen, wideStream = false))
+        }
+        assertEquals(AspectRatio.RATIO_FULL, VideoStreamPolicy.viewfinderFrame(CameraMode.VIDEO, AspectRatio.RATIO_FULL, wideStream = true))
+        assertEquals(AspectRatio.RATIO_4_3, VideoStreamPolicy.viewfinderFrame(CameraMode.SCAN, AspectRatio.RATIO_1_1, wideStream = false))
     }
 
     @Test
@@ -114,6 +133,23 @@ class VideoStreamPolicyTest {
         assertEquals(1280 to 720, VideoStreamPolicy.snapshotSize(sizes, VideoResolution.RES_1080P))
         assertEquals(3840 to 2160, VideoStreamPolicy.snapshotSize(listOf(3840 to 2160), VideoResolution.RES_1080P))
         assertNull(VideoStreamPolicy.snapshotSize(listOf(640 to 480), VideoResolution.RES_1080P))
+    }
+
+    @Test
+    fun fourKIsOfferedOnlyWhereTheCameraRecordsIt() {
+        val only1080 = setOf(VideoResolution.RES_1080P)
+        val upTo1080 = listOf(RecorderQuality.FHD, RecorderQuality.HD, RecorderQuality.SD)
+        // Pixel 10 Pro XL, front: profiles up to 1080p, and larger 16:9 sizes that aren't 4K.
+        assertEquals(only1080, VideoStreamPolicy.videoResolutions(upTo1080, listOf(3264 to 1836, 1920 to 1080)))
+        assertEquals(VideoResolution.entries.toSet(), VideoStreamPolicy.videoResolutions(RecorderQuality.entries, listOf(3840 to 2160)))
+        // No profiles: recorded through Camera2 at the largest size.
+        assertEquals(VideoResolution.entries.toSet(), VideoStreamPolicy.videoResolutions(emptyList(), listOf(3840 to 2160, 1920 to 1080)))
+        assertEquals(only1080, VideoStreamPolicy.videoResolutions(emptyList(), listOf(1920 to 1080)))
+
+        assertEquals(VideoResolution.RES_1080P, VideoStreamPolicy.recordedResolution(only1080, VideoResolution.RES_4K))
+        assertEquals(VideoResolution.RES_1080P, VideoStreamPolicy.recordedResolution(VideoResolution.entries.toSet(), VideoResolution.RES_1080P))
+        assertEquals(VideoResolution.RES_4K, VideoStreamPolicy.recordedResolution(VideoResolution.entries.toSet(), VideoResolution.RES_4K))
+        assertEquals(VideoResolution.RES_4K, VideoStreamPolicy.recordedResolution(null, VideoResolution.RES_4K))
     }
 
     @Test

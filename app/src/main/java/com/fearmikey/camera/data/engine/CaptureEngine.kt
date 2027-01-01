@@ -19,6 +19,8 @@ import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.FlashMode
+import com.fearmikey.camera.domain.model.FocusLight
+import com.fearmikey.camera.domain.model.FocusLightSequence
 import com.fearmikey.camera.domain.model.PanoramaProgress
 import com.fearmikey.camera.domain.model.RearLens
 
@@ -40,7 +42,13 @@ interface CaptureEngine {
     )
     fun setMode(mode: CameraMode)
     fun applySettings(prefs: UserPreferences)
-    fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
+    /**
+     * [onTaken] (main thread): the camera begins to expose the photo, after any focusing and
+     * metering with the flash; the moment for the shutter sound. HDR reports its first frame;
+     * Night and Long exposure, which expose for seconds, report the start of the capture. May
+     * come twice when a failed shot is retaken.
+     */
+    fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit = {})
 
     /**
      * Photo mode: takes one photo after another until [stopBurst] or BurstCapture.MAX_SHOTS. Plain
@@ -86,7 +94,8 @@ interface CaptureEngine {
     val soundWarning: kotlinx.coroutines.flow.StateFlow<com.fearmikey.camera.domain.model.SoundWarning> get() = NO_WARNING
     fun pauseVideo()
     fun resumeVideo()
-    fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
+    /** [onTaken]: as in [capturePhoto]. */
+    fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit = {})
     fun updateManualConfig(config: ProConfig)
     fun getCapabilities(): CameraHardwareCapabilities?
 
@@ -113,8 +122,21 @@ interface CaptureEngine {
      * [lock] is the long-press AE/AF lock: once focused, exposure is frozen too as soon as it
      * has settled on the spot, so the picture can be recomposed. Camera2 captures (Night, HDR,
      * RAW) then reuse the locked lens position instead of focusing on the spot again.
+     *
+     * [light]: the rear light may help while the viewfinder is dark ([FocusLight]). It goes off
+     * before [onComplete], and exposure is then measured again without it, with the lens held.
      */
-    fun focusAt(x: Float, y: Float, lock: Boolean = false, onComplete: (Boolean) -> Unit = {})
+    fun focusAt(x: Float, y: Float, lock: Boolean = false, light: Boolean = false, onComplete: (Boolean) -> Unit = {})
+
+    /**
+     * The shutter was pressed: a focus light goes off. [then] (main thread) gets true once exposure
+     * is the scene's own again (at once when no light was used, at most
+     * [FocusLightSequence.SHUTTER_WAIT_MAX_MS] later), or false when the camera was let go of meanwhile.
+     */
+    fun endFocusLight(then: (Boolean) -> Unit = {})
+
+    /** Leaving: a focus light goes off at once, and whatever waits in [endFocusLight] gets false. */
+    fun cancelFocusLight()
 
     /** Drops what [focusAt] holds: back to continuous autofocus and normal metering. */
     fun cancelFocus()
@@ -128,7 +150,7 @@ interface CaptureEngine {
 
     /**
      * Width / height of the visible viewfinder (portrait UI). Photos are cropped to what it
-     * shows (the full-screen ratio crops the 4:3 stream) and Camera2 maps taps through it.
+     * shows (the full-screen and square ratios crop the 4:3 stream) and Camera2 maps taps through it.
      */
     fun setViewfinderAspectRatio(widthOverHeight: Float)
     fun setFlashMode(flashMode: FlashMode)
@@ -231,9 +253,13 @@ interface CaptureEngine {
     /**
      * Scan mode: takes a photo into memory (upright, cropped to the viewfinder) and looks for the
      * document in it. [onCaptured] (main thread) gets the photo and the outline, null when none
-     * was found. Nothing is saved yet.
+     * was found. Nothing is saved yet. [onTaken]: as in [capturePhoto].
      */
-    fun captureDocument(onCaptured: (Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
+    fun captureDocument(
+        onCaptured: (Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit,
+        onError: (Exception) -> Unit,
+        onTaken: () -> Unit = {},
+    ) {
         onError(UnsupportedOperationException("Scanning isn't available"))
     }
 
@@ -249,6 +275,12 @@ interface CaptureEngine {
      * next shot can be taken while the last one is blurred and saved.
      */
     fun setOnCaptureHandedOffListener(listener: () -> Unit)
+
+    /**
+     * Called (main thread) after a RAW + JPEG photo was saved as a JPEG only, because the camera
+     * didn't deliver the RAW file (domain/model/RawFallback.kt).
+     */
+    fun setOnRawSkippedListener(listener: () -> Unit) = Unit
 
     /**
      * The next Photo shot is taken as a Zoom Enhance burst (CapturePipeline.ZOOM_BURST, see

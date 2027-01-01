@@ -9,11 +9,31 @@ class VideoEncodingTest {
 
     @Test
     fun h264StaysH264AndHevcNeedsAnEncoder() {
-        assertEquals(VideoCodec.H264, VideoEncodingPolicy.codecFor(VideoCodec.H264, hevcEncoderAvailable = true).codec)
-        assertEquals(VideoCodec.HEVC, VideoEncodingPolicy.codecFor(VideoCodec.HEVC, hevcEncoderAvailable = true).codec)
-        val fallback = VideoEncodingPolicy.codecFor(VideoCodec.HEVC, hevcEncoderAvailable = false)
+        assertEquals(VideoCodec.H264, VideoEncodingPolicy.codecFor(VideoCodec.H264) { true }.codec)
+        assertEquals(VideoCodec.HEVC, VideoEncodingPolicy.codecFor(VideoCodec.HEVC) { true }.codec)
+        val fallback = VideoEncodingPolicy.codecFor(VideoCodec.HEVC) { false }
         assertEquals(VideoCodec.H264, fallback.codec)
         assertTrue(fallback.reason.contains("no HEVC encoder"))
+    }
+
+    @Test
+    fun av1FallsBackToHevcThenH264() {
+        assertEquals(VideoCodec.AV1, VideoEncodingPolicy.codecFor(VideoCodec.AV1) { true }.codec)
+        assertEquals(VideoCodec.HEVC, VideoEncodingPolicy.codecFor(VideoCodec.AV1) { it == VideoCodec.HEVC }.codec)
+        assertEquals(VideoCodec.H264, VideoEncodingPolicy.codecFor(VideoCodec.AV1) { false }.codec)
+    }
+
+    @Test
+    fun av1GetsItsOwnBitRate() {
+        val h264 = LensVideo.h264BitRate(1920, 30)
+        assertEquals(8_000_000, VideoEncodingPolicy.bitRate(h264, VideoCodec.AV1))
+        assertEquals(30_000_000, VideoEncodingPolicy.bitRate(LensVideo.h264BitRate(3840, 60), VideoCodec.AV1))
+        assertEquals(listOf(VideoCodec.AV1), VideoCodec.entries.filter(VideoEncodingPolicy::setsCameraXBitRate))
+    }
+
+    @Test
+    fun aacIsTheDefaultSound() {
+        assertEquals(AudioCodec.AAC, UserPreferences().audioCodec)
     }
 
     @Test

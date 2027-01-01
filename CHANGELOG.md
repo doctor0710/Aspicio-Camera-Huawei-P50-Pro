@@ -2,19 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.7.1] - 2026-12-30
+## [Unreleased]
 
 ### Added
 
+- Torch, a new flash choice in Photo, Portrait and Page Scan: the rear light stays on in the viewfinder and while the photo is taken, and the flash itself doesn't fire. It is the last choice of the flash button and is also in the settings sheet, on phones whose rear camera has a light. HDR pauses while it is on, as it does with the flash. In Video, Slow motion and Time lapse it counts as On. It goes back to Off when you leave the app, so opening the camera never turns the light on. (#106)
+- Focus light (Settings > Photo): in the dark, the rear light helps when you tap or long-press to focus, and goes off again before the photo. Choose Off (the default), With flash (when the flash is set to Auto flash or On) or Always. Exposure and white balance are then measured again without the light, so a photo taken right after focusing waits for that, 2 seconds at most. In Photo and Portrait, on phones whose rear camera has a light. The light never comes on by itself. (#108)
+
+### Fixed
+
+- Video, Slow motion and Time lapse: the light comes back on when you return to the app with the flash set to On. It stayed off while the button showed it as on.
+- Timer light: canceling the timer during a blink no longer leaves the light on.
+- Tap to focus: when nothing sharp is found, continuous autofocus takes over again, as it was meant to. The lens stayed where the search gave up until the next tap or until you turned the camera away.
+
+## [1.8.0] - 2026-12-30
+
+### Added
+
+- AV1 (Settings > Video > Video format): an open, royalty-free format with smaller files than H.265, on phones with Android 14 or newer and AV1 encoder hardware. Where the phone can't record AV1 at the chosen size or frame rate, it records H.265 instead. HDR videos stay H.265.
+- Audio format (Settings > Video): record the sound as Opus, an open, royalty-free format, instead of AAC. AAC stays the default, because more players and editors open it. Extra lenses that are separate cameras always record AAC.
 - Save folder (Settings > General): Portrait, Night, Slow motion, Time lapse, Video, Panorama, Long exposure and Page Scan can each have a folder of their own. Until you choose one, they go to the default folder as before. The setting is now a screen of its own instead of a popup, and offers the folders you already use. Files you already have are not moved, and Astro keeps saving to DCIM/Astro.
-- Mic level: a slider below Record audio (Video settings > More, and Settings > Video) records videos up to 20 dB louder, for phones whose microphone is too quiet, or up to 15 dB quieter. At 0 dB, the default, the sound stays exactly as the microphone delivers it. A boost can't distort loud sounds: a limiter turns them down in time. It also applies to videos taken by holding the shutter, but not to extra lenses that are separate cameras, where the slider is off.
+- Mic level: a slider (Video settings > More, and Settings > Video) records videos up to 20 dB louder, for phones whose microphone is too quiet, or up to 15 dB quieter. At 0 dB, the default, the sound stays exactly as the microphone delivers it. A boost can't distort loud sounds: a limiter turns them down in time. It also applies to videos taken by holding the shutter, but not to extra lenses that are separate cameras, where the slider is off.
 - Microphone (Settings > Video): videos can be recorded with an external mic, on every lens. Automatic, the default, uses a USB or wired mic while one is plugged in. A Bluetooth mic or headset is used when you choose Bluetooth; it takes about a second to connect as a recording starts, and the phone's mic fills in until then. Phone always uses the phone's own microphones.
 - While recording, a small note below the time says when the sound is too loud: "Mic level too high" when the boost has to be held back all the time, or "Sound too loud for the mic" when the microphone itself can't take it (that one also without a boost).
 - Save to (Settings > General, while an SD card is in the phone): keep new photos and videos on the SD card, in the same folders as on the phone, Astro's too. If the card is missing, read-only, nearly full (under 100 MB free) or fails, new files go to the phone and a message says so. A video stops, and is saved, before the card is full; on a FAT32 card also just before 4 GB, the most such a card takes in one file. A video is lost if the card is taken out while it records.
 - Hidden lenses (Huawei P50 Pro): the ultrawide, telephoto and monochrome sensors that `CameraManager.getCameraIdList()` does not list are probed by numeric id and run Camera2-only — preview, photos and video, with the same zoom and manual controls as listed lenses. Switching back to the main camera releases the hidden preview first, so the viewfinder no longer freezes.
+- Square photos: Ratio in the camera's settings has a fourth choice, Square (1:1). The viewfinder turns square and photos are saved as you see them, cut from the middle of the 4:3 picture (12 MP becomes about 9 MP). The RAW file of RAW + JPEG keeps the whole picture, videos stay 16:9, and Page Scan, Panorama and Astro keep their own shape.
 
 ### Changed
 
+- Record audio is no longer in the Video settings sheet. It is still in Settings > Video.
 - Video, Slow motion and Time lapse always show a 16:9 viewfinder, the shape of the video, so it shows what is recorded and no longer changes when a recording starts. The 4:3 setting now applies to the photo modes only; Full screen stays full screen.
 - The Scan mode is now called Page Scan, so it isn't mistaken for the QR code scanner.
 - Page Scan finds pages better: a hard shadow across the page or a turned page no longer pulls a corner away, smaller pages (from about 4% of the picture) are found, and dark things such as a black keyboard are no longer taken for a page. When it isn't sure about the outline, it opens the corner editor so you can check it before the page is flattened.
@@ -26,6 +43,7 @@ All notable changes to this project will be documented in this file.
 - Video at 60 fps really records 60 fps on phones whose camera does that only with a 16:9 viewfinder, such as the Pixel 10 Pro XL. It recorded 30 there.
 - Video at 60 fps: the video encoder is now set up for 60 fps. It was set up for 30, so each frame got about half the data it should have. Files at 60 fps get larger. Phones whose camera can't take photos during a recording at that rate keep the old setup.
 - Frame rate: 60 fps can only be chosen where the camera offers it at the chosen resolution. Before, the app let you pick it and recorded at 30 without saying so. (#76)
+- Video resolution: 4K can only be chosen on a camera that records it. On others, such as the Pixel 10 Pro XL's front camera, the app showed 4K and recorded 1080p without saying so. It now shows 1080p there and offers 60 fps if the camera has it at that size. The 4K setting stays for the other cameras.
 - Fairphone (Gen. 6) and 6+: 60 fps at 1080p on the main and front camera. The phone doesn't list it, so the app never asked for it. (#76)
 - Astro sessions longer than a few seconds no longer stop on their own and hang at "Saving". The check that restarts a stuck viewfinder took the camera away from them.
 - Hidden lenses: Auto Night and underwater correction now apply on hidden lenses, like on the main camera, instead of plain photos.

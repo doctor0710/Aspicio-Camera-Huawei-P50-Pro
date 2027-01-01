@@ -20,6 +20,8 @@ data class UserPreferences(
     val timer: TimerMode = TimerMode.OFF,
     /** Auto Night by default: no flash, dark Photo scenes use the Night pipeline. */
     val lightMode: LightMode = LightMode.AUTO_NIGHT_SIGHT,
+    /** The rear light helps a tap to focus in the dark (see [FocusLight]); off by default. */
+    val focusLight: FocusLightMode = FocusLightMode.OFF,
     val macroFocus: MacroMode = MacroMode.OFF,
     val resolution: ResolutionMode = ResolutionMode.MP_12,
     val saveMode: ImageSaveMode = ImageSaveMode.JPEG,
@@ -35,6 +37,8 @@ data class UserPreferences(
     val videoFrameRate: VideoFrameRate = VideoFrameRate.AUTO,
     /** Video format for recordings (see [VideoCodec], applied per path by [VideoEncodingPolicy]). */
     val videoCodec: VideoCodec = VideoCodec.HEVC,
+    /** Format of the videos' sound (see [AudioCodec]); CameraX recordings only. */
+    val audioCodec: AudioCodec = AudioCodec.AAC,
     /** Video mode records 10-bit HDR (HLG) where the camera supports it ([VideoEncodingPolicy.hdrFor]). */
     val hdrVideo: Boolean = false,
     /** Video set to 60 fps drops to 30 fps in low light (see [LowLightFps]). */
@@ -92,10 +96,14 @@ data class UserPreferences(
     /** Flash behavior for CameraX captures (Auto Night never fires the flash). */
     val effectiveFlashMode: FlashMode
         get() = when (lightMode) {
-            LightMode.NONE, LightMode.AUTO_NIGHT_SIGHT -> FlashMode.OFF
+            LightMode.NONE, LightMode.AUTO_NIGHT_SIGHT, LightMode.TORCH -> FlashMode.OFF
             LightMode.AUTO_FLASH -> FlashMode.AUTO
             LightMode.FLASH -> FlashMode.ON
         }
+
+    /** The video modes' light is on: their own "On", or a photo mode's Torch carried over. */
+    val videoLightOn: Boolean
+        get() = lightMode == LightMode.FLASH || lightMode == LightMode.TORCH
     // Which pipeline a shot uses (Auto Night, HDR, RAW, flash) is decided by ModeCapabilities.
 }
 
@@ -170,7 +178,12 @@ enum class LightMode(val label: String) {
     /** No flash; dark scenes are shot with the Night pipeline automatically. */
     AUTO_NIGHT_SIGHT("Auto Night"),
     AUTO_FLASH("Auto flash"),
-    FLASH("On")
+    FLASH("On"),
+    /** The light stays on in the viewfinder and through the shot; the flash doesn't fire. Never stored ([stored]). */
+    TORCH("Torch");
+
+    /** What the settings keep: Torch lasts until the app is left, so opening the camera never turns the light on. */
+    val stored: LightMode get() = if (this == TORCH) NONE else this
 }
 
 /** Persisted by name. Builds before the settings cleanup also stored AUTO, which loads as OFF. */
@@ -202,7 +215,8 @@ enum class GridMode(val label: String) {
 enum class AspectRatio(val value: String) {
     RATIO_4_3("4:3"),
     RATIO_16_9("16:9"),
-    RATIO_FULL("Full")
+    RATIO_FULL("Full"),
+    RATIO_1_1("1:1")
 }
 
 enum class VideoResolution(val value: String) {

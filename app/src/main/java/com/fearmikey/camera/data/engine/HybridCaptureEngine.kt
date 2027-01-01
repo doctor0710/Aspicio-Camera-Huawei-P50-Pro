@@ -19,6 +19,7 @@ import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.RawPhotoFailed
 import com.fearmikey.camera.domain.model.UnderwaterColor
 import com.fearmikey.camera.domain.model.UserPreferences
 
@@ -98,7 +99,7 @@ class HybridCaptureEngine(
         if (hiddenLensActive) camera2Provider.restoreHiddenPreview() else cameraXProvider.restore()
     }
 
-    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         // Hidden lenses: no CameraX at all — close the preview, shoot through Camera2,
         // then restart the hidden preview (brief blink, Phase 3 v1).
         if (hiddenLensActive) {
@@ -109,11 +110,18 @@ class HybridCaptureEngine(
                 onError(Exception("Use the record button in video modes."))
                 return
             }
+            // Night and Long exposure expose for seconds: the sound says that it starts.
+            val pipeline = ModeCapabilities.pipelineFor(
+                currentMode, isFrontCamera, currentPrefs, sceneIsDark,
+                manualExposure = isProMode && proConfig.hasManualExposure,
+            )
+            if (pipeline == CapturePipeline.NIGHT || pipeline == CapturePipeline.LONG_EXPOSURE) onTaken()
             camera2Provider.stopHiddenPreview()
             camera2Provider.capturePhoto(
                 sceneIsDark,
                 { uri -> onMain { restorePreview(); saved(uri) } },
                 { error -> onMain { restorePreview(); onError(error) } },
+                onTaken = { onMain(onTaken) },
             )
             return
         }
@@ -133,7 +141,15 @@ class HybridCaptureEngine(
             } else {
                 null
             }
-            if (shot != null) captureZoomBurst(shot, saved, onError) else cameraXProvider.capturePhoto(saved, onError)
+            if (shot != null) captureZoomBurst(shot, saved, onError, onTaken) else cameraXProvider.capturePhoto(saved, onError, onTaken)
+            return
+        }
+        val savedWithoutRaw: (String) -> Unit = { uri ->
+            saved(uri)
+            rawSkippedListener?.invoke()
+        }
+        if (pipeline == CapturePipeline.RAW_STILL && camera2Provider.skipsRaw()) {
+            cameraXProvider.capturePhoto(savedWithoutRaw, onError, onTaken)
             return
         }
         val done: (String) -> Unit = { uri ->
@@ -145,21 +161,36 @@ class HybridCaptureEngine(
         val failed: (Exception) -> Unit = { error ->
             onMain {
                 restorePreview()
-                onError(error)
+                if (error is RawPhotoFailed) {
+                    android.util.Log.w("HybridCaptureEngine", "RAW + JPEG failed; taking a JPEG", error)
+                    cameraXProvider.capturePhotoOnceReady(savedWithoutRaw, onError, onTaken)
+                } else {
+                    onError(error)
+                }
             }
         }
+        // These expose for seconds: the sound says that it starts, not that a moment was caught.
+        if (pipeline == CapturePipeline.NIGHT || pipeline == CapturePipeline.LONG_EXPOSURE) onTaken()
         val start = {
-            // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
+            // A long-press lock, or a tap that needed the focus light, shoots with the lens where CameraX left it (else null).
             camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
             // Night shoots with the viewfinder's focus (its exposure and colors came with expectHold).
             camera2Provider.setViewfinderFocus(cameraXProvider.viewfinderFocus())
             // Release the device for direct Camera2 access, then always restore CameraX. The restart
             // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
             cameraXProvider.unbind()
-            camera2Provider.capture(pipeline, done, failed)
+            camera2Provider.capture(pipeline, done, failed, onTaken = { onMain(onTaken) })
         }
         // The countdown answers the touch, so its first frame goes ahead of the work on the camera.
         if (pipeline.showsHoldStillUi) afterNextFrame(start) { onError(Exception("Camera closed")) } else start()
+    }
+
+    private var rawSkippedListener: (() -> Unit)? = null
+
+    override fun setOnRawSkippedListener(listener: () -> Unit) {
+        rawSkippedListener = listener
+        // Camera2 reports from its background thread.
+        camera2Provider.setOnRawSkippedListener { onMain(listener) }
     }
 
     /** Ends [afterNextFrame]'s wait without running it (the camera is being let go of). */
@@ -222,6 +253,7 @@ class HybridCaptureEngine(
         shot: CameraXProvider.ZoomShot,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
+        onTaken: () -> Unit,
     ) {
         camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
         cameraXProvider.unbind()
@@ -239,9 +271,10 @@ class HybridCaptureEngine(
                     zoomBurstFailures++
                     android.util.Log.w("HybridCaptureEngine", "Zoom burst failed ($zoomBurstFailures); taking one photo", error)
                     restorePreview()
-                    cameraXProvider.capturePhoto(onSuccess, onError)
+                    cameraXProvider.capturePhoto(onSuccess, onError, onTaken)
                 }
             },
+            onTaken = { onMain(onTaken) },
         )
     }
 
@@ -367,11 +400,11 @@ class HybridCaptureEngine(
         if (slowMoActive) camera2Provider.resumeVideo() else cameraXProvider.resumeVideo()
     }
 
-    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         if (slowMoActive) {
-            camera2Provider.captureVideoSnapshot(onSuccess, onError)
+            camera2Provider.captureVideoSnapshot(onSuccess, onError, onTaken)
         } else {
-            cameraXProvider.captureVideoSnapshot(onSuccess, onError)
+            cameraXProvider.captureVideoSnapshot(onSuccess, onError, onTaken)
         }
     }
 
@@ -404,12 +437,16 @@ class HybridCaptureEngine(
         camera2Provider.setZoom(ratio)
     }
 
-    override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {
-        cameraXProvider.focusAt(x, y, lock, onComplete)
+    override fun focusAt(x: Float, y: Float, lock: Boolean, light: Boolean, onComplete: (Boolean) -> Unit) {
+        cameraXProvider.focusAt(x, y, lock, light, onComplete)
         // Camera2 remembers the point and meters/focuses there in its next capture (a long-press
         // lock's lens position is handed over in capturePhoto, once CameraX has measured it).
         camera2Provider.focusAt(x, y, lock)
     }
+
+    override fun endFocusLight(then: (Boolean) -> Unit) = cameraXProvider.endFocusLight(then)
+
+    override fun cancelFocusLight() = cameraXProvider.cancelFocusLight()
 
     override fun cancelFocus() {
         cameraXProvider.cancelFocus()
@@ -527,8 +564,11 @@ class HybridCaptureEngine(
     override fun setOnDocumentListener(listener: (com.fearmikey.camera.data.engine.analysis.DocumentFrame) -> Unit) =
         cameraXProvider.setOnDocumentListener(listener)
 
-    override fun captureDocument(onCaptured: (android.graphics.Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit, onError: (Exception) -> Unit) =
-        cameraXProvider.captureDocument(onCaptured, onError)
+    override fun captureDocument(
+        onCaptured: (android.graphics.Bitmap, com.fearmikey.camera.domain.model.DetectedDocument?) -> Unit,
+        onError: (Exception) -> Unit,
+        onTaken: () -> Unit,
+    ) = cameraXProvider.captureDocument(onCaptured, onError, onTaken)
 
     override fun saveDocument(page: android.graphics.Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =
         cameraXProvider.saveDocument(page, onSuccess, onError)

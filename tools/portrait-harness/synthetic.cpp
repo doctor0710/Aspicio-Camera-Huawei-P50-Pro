@@ -2,7 +2,11 @@
 // a known subject mask: prints the timing and matte quality, writes the result for a look, and
 // fails (exit 1) when the matte falls below the thresholds at the bottom.
 //
-// usage: portrait_synthetic <outPrefix> [strength] [noface|seed2]
+// The "thing" variant is a large mug instead of a person, with no face and no depth, and a person
+// probability like the one the network gives for such a thing (issue #107): an unsure patch over
+// its corner, which must not become the subject.
+//
+// usage: portrait_synthetic <outPrefix> [strength] [noface|seed2|thing]
 #include "PortraitEngine.hpp"
 
 #include <opencv2/core.hpp>
@@ -12,6 +16,7 @@
 #include <chrono>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace {
 // Pass/fail limits for the face-seeded scene. When they were set the two scenes scored
@@ -19,11 +24,15 @@ namespace {
 constexpr double kMinIou = 0.95;
 constexpr double kMaxBackgroundSharp = 3.0;  // % of the true background
 constexpr double kMaxSubjectBlurred = 1.0;   // % of the true subject
+// For the thing, which only GrabCut finds, from the middle of the frame. When they were set it
+// scored IoU 0.945, background kept sharp 3.5%, subject blurred 0%.
+constexpr double kMinThingIou = 0.90;
+constexpr double kMaxThingBlurred = 5.0;
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: portrait_synthetic <outPrefix> [strength] [noface|seed2]\n");
+        std::fprintf(stderr, "usage: portrait_synthetic <outPrefix> [strength] [noface|seed2|thing]\n");
         return 2;
     }
     const std::string out = argv[1];
@@ -48,24 +57,34 @@ int main(int argc, char** argv) {
                    cv::Scalar(200, 240, 255), cv::FILLED);
     }
 
-    // Subject: torso (wide shoulders), neck, head, hair (with a few stray strands).
     // gt = ground-truth subject mask drawn with the same shapes.
     cv::Mat gt(H, W, CV_8UC1, cv::Scalar(0));
-    std::vector<cv::Point> torso = {{550, 4000}, {650, 2300}, {1250, 2080}, {1750, 2080}, {2350, 2300}, {2450, 4000}};
-    cv::fillPoly(bgr, std::vector<std::vector<cv::Point>>{torso}, cv::Scalar(140, 70, 30));
-    cv::fillPoly(gt, std::vector<std::vector<cv::Point>>{torso}, cv::Scalar(255));
-    cv::rectangle(bgr, cv::Rect(1360, 1650, 280, 500), cv::Scalar(120, 160, 215), cv::FILLED);
-    cv::rectangle(gt, cv::Rect(1360, 1650, 280, 500), cv::Scalar(255), cv::FILLED);
-    cv::ellipse(bgr, cv::Point(1500, 1300), cv::Size(330, 420), 0, 0, 360, cv::Scalar(125, 165, 220), cv::FILLED);
-    cv::ellipse(gt, cv::Point(1500, 1300), cv::Size(330, 420), 0, 0, 360, cv::Scalar(255), cv::FILLED);
-    cv::ellipse(bgr, cv::Point(1500, 1120), cv::Size(370, 300), 0, 180, 360, cv::Scalar(30, 35, 45), cv::FILLED);
-    cv::ellipse(gt, cv::Point(1500, 1120), cv::Size(370, 300), 0, 180, 360, cv::Scalar(255), cv::FILLED);
-    for (int i = 0; i < 40; ++i) {
-        cv::Point a(rng.uniform(1150, 1850), rng.uniform(830, 950));
-        cv::line(bgr, a, a + cv::Point(rng.uniform(-90, 90), rng.uniform(-140, -40)), cv::Scalar(30, 35, 45), 3);
+    const bool thing = variant == "thing";
+    if (thing) {
+        // Wider than the middle two thirds of the frame.
+        const cv::Rect body(330, 1300, 2300, 1700);
+        for (const auto& t : {std::pair<cv::Mat&, cv::Scalar>{bgr, {170, 60, 40}}, {gt, cv::Scalar(255)}}) {
+            cv::rectangle(t.first, body, t.second, cv::FILLED);
+            cv::ellipse(t.first, cv::Point(1480, 3000), cv::Size(1150, 350), 0, 0, 180, t.second, cv::FILLED);
+        }
+    } else {
+        // Subject: torso (wide shoulders), neck, head, hair (with a few stray strands).
+        std::vector<cv::Point> torso = {{550, 4000}, {650, 2300}, {1250, 2080}, {1750, 2080}, {2350, 2300}, {2450, 4000}};
+        cv::fillPoly(bgr, std::vector<std::vector<cv::Point>>{torso}, cv::Scalar(140, 70, 30));
+        cv::fillPoly(gt, std::vector<std::vector<cv::Point>>{torso}, cv::Scalar(255));
+        cv::rectangle(bgr, cv::Rect(1360, 1650, 280, 500), cv::Scalar(120, 160, 215), cv::FILLED);
+        cv::rectangle(gt, cv::Rect(1360, 1650, 280, 500), cv::Scalar(255), cv::FILLED);
+        cv::ellipse(bgr, cv::Point(1500, 1300), cv::Size(330, 420), 0, 0, 360, cv::Scalar(125, 165, 220), cv::FILLED);
+        cv::ellipse(gt, cv::Point(1500, 1300), cv::Size(330, 420), 0, 0, 360, cv::Scalar(255), cv::FILLED);
+        cv::ellipse(bgr, cv::Point(1500, 1120), cv::Size(370, 300), 0, 180, 360, cv::Scalar(30, 35, 45), cv::FILLED);
+        cv::ellipse(gt, cv::Point(1500, 1120), cv::Size(370, 300), 0, 180, 360, cv::Scalar(255), cv::FILLED);
+        for (int i = 0; i < 40; ++i) {
+            cv::Point a(rng.uniform(1150, 1850), rng.uniform(830, 950));
+            cv::line(bgr, a, a + cv::Point(rng.uniform(-90, 90), rng.uniform(-140, -40)), cv::Scalar(30, 35, 45), 3);
+        }
+        cv::circle(bgr, cv::Point(1380, 1260), 25, cv::Scalar(40, 30, 30), cv::FILLED);
+        cv::circle(bgr, cv::Point(1620, 1260), 25, cv::Scalar(40, 30, 30), cv::FILLED);
     }
-    cv::circle(bgr, cv::Point(1380, 1260), 25, cv::Scalar(40, 30, 30), cv::FILLED);
-    cv::circle(bgr, cv::Point(1620, 1260), 25, cv::Scalar(40, 30, 30), cv::FILLED);
     cv::GaussianBlur(bgr, bgr, cv::Size(0, 0), 1.2);
     cv::Mat noise(H, W, CV_16SC3);
     rng.fill(noise, cv::RNG::NORMAL, 0, 3.0);
@@ -81,12 +100,17 @@ int main(int argc, char** argv) {
     const float eye = 240.f, mx = 1500.f, my = 1260.f;
     std::vector<cv::Rect2f> faces = {cv::Rect2f((mx - 1.2f * eye) / W, (my - 1.3f * eye) / H,
                                                 2.4f * eye / W, 3.2f * eye / H)};
-    if (variant == "noface") faces.clear();
+    if (variant == "noface" || thing) faces.clear();
+    cv::Mat unsure;
+    if (thing) {
+        unsure = cv::Mat(192, 192, CV_32F, cv::Scalar(0.05));
+        cv::rectangle(unsure, cv::Rect(5, 45, 60, 80), cv::Scalar(0.72), cv::FILLED);
+    }
 
     portrait::Stats stats;
     cv::Mat alpha;
     const auto t0 = std::chrono::steady_clock::now();
-    portrait::renderBokeh(rgba, faces, strength, &stats, &alpha);
+    portrait::renderBokeh(rgba, faces, strength, &stats, &alpha, thing ? &unsure : nullptr);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     std::printf("synthetic %dx%d: %lld ms, faces=%d noise=%.2f subject=%.3f\n", W, H,
                 static_cast<long long>(ms), stats.faces, stats.noiseSigma, stats.subjectArea);
@@ -118,8 +142,16 @@ int main(int argc, char** argv) {
     cv::imwrite(out + "_crop_shoulder.jpg", result(cv::Rect(300, 1800, 1000, 900)));
     cv::imwrite(out + "_crop_lights.jpg", result(cv::Rect(1900, 100, 1000, 700)));
 
-    // Pass/fail for the face-seeded scene (the no-face fallback is only reported).
+    // Pass/fail (the no-face fallback is only reported).
     if (variant == "noface") return 0;
+    if (thing) {
+        const bool found = !stats.network && iou >= kMinThingIou && fgBlur <= kMaxThingBlurred;
+        if (!found) {
+            std::printf("  FAILED: needs a GrabCut mask, IoU >= %.2f, subject blurred <= %.1f%%\n", kMinThingIou,
+                        kMaxThingBlurred);
+        }
+        return found ? 0 : 1;
+    }
     const bool ok = iou >= kMinIou && bgSharp <= kMaxBackgroundSharp && fgBlur <= kMaxSubjectBlurred;
     if (!ok) {
         std::printf("  FAILED: needs IoU >= %.2f, background kept sharp <= %.1f%%, subject blurred <= %.1f%%\n",

@@ -29,12 +29,33 @@ object FrameGeometry {
     /**
      * What the viewfinder shows for [ratio], as long/short: 4:3 and 16:9 viewfinders keep their
      * ratio; the full-screen one shows a center crop of the 4:3 stream at the viewfinder's own
-     * shape ([viewfinderWOverH], null until the UI has measured it: no crop then).
+     * shape ([viewfinderWOverH], null until the UI has measured it: no crop then), the square one
+     * its middle.
      */
     fun photoAspect(ratio: AspectRatio, viewfinderWOverH: Float?): Float? = when (ratio) {
         AspectRatio.RATIO_4_3 -> 4f / 3f
         AspectRatio.RATIO_16_9 -> 16f / 9f
         AspectRatio.RATIO_FULL -> viewfinderWOverH?.takeIf { it > 0f }?.let { longOverShort(it) }
+        AspectRatio.RATIO_1_1 -> 1f
+    }
+
+    /**
+     * The shape a Camera2 still is taken in before it is cropped to [photoAspect]. A square photo
+     * is the middle of the 4:3 picture: the square sizes some cameras list are often small ones.
+     */
+    fun captureAspect(ratio: AspectRatio, viewfinderWOverH: Float?): Float? =
+        if (ratio == AspectRatio.RATIO_1_1) 4f / 3f else photoAspect(ratio, viewfinderWOverH)
+
+    /**
+     * Crop (long/short) that makes a CameraX photo in [mode] match the viewfinder, or null when
+     * its stream has that shape already. The full-screen and the square viewfinder show a part of
+     * the 4:3 stream; modes without a square viewfinder (VideoStreamPolicy.viewfinderShape) keep
+     * their whole picture.
+     */
+    fun streamCropAspect(mode: CameraMode, ratio: AspectRatio, viewfinderWOverH: Float?): Float? = when (ratio) {
+        AspectRatio.RATIO_4_3, AspectRatio.RATIO_16_9 -> null
+        AspectRatio.RATIO_FULL -> photoAspect(ratio, viewfinderWOverH)
+        AspectRatio.RATIO_1_1 -> photoAspect(ratio, viewfinderWOverH).takeIf { VideoStreamPolicy.viewfinderShape(mode, ratio) == ratio }
     }
 
     /** Aspect of the CameraX preview stream: 16:9 for the 16:9 setting, otherwise 4:3. */

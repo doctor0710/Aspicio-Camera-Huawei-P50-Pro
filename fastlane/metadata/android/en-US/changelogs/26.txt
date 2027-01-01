@@ -1,3 +1,4 @@
-• Hidden lenses (Huawei P50 Pro): ultrawide, telephoto and monochrome sensors absent from the camera list now work — preview, photos and video
+• Hidden lenses (Huawei P50 Pro): ultrawide, telephoto and monochrome sensors absent from the camera list now work
 • Manual controls: full sensor shutter range; the viewfinder shows the real shutter up to 1 s in Photo modes and at any speed in Video
-• Save folder per photo type, external mic, Mic level, SD card saving, Page Scan improvements
+• 60 fps video, Square (1:1) photos, AV1 and Opus, external mics, SD card and per-mode folders
+• Torch and focus light; 4K and 60 fps only where the camera has them

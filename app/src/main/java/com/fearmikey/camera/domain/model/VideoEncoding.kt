@@ -14,11 +14,28 @@ enum class VideoCodec(val label: String, val description: String) {
         "About 40% smaller files at the same quality; some older players and editors can't open them. " +
             "Phones without H.265 hardware record H.264 instead",
     ),
+
+    /** Shown only on phones with encoder hardware for it (VideoEncoders.offered). */
+    AV1(
+        "AV1",
+        "Open, royalty-free format with the smallest files; many older players and editors can't open it",
+    ),
+}
+
+/** Audio format (Settings > Video > Audio format). Persisted by name in audio_codec. Files are MP4 either way. */
+enum class AudioCodec(val label: String, val description: String) {
+    AAC("AAC", "Plays everywhere"),
+    OPUS(
+        "Opus",
+        "Open, royalty-free format; some players and editors open the video without sound. " +
+            "Extra lenses that are separate cameras keep AAC",
+    ),
 }
 
 /**
  * Encoder decisions for the recording paths, free of Android types (VideoEncodingTest):
- * - which codec a recording uses ([codecFor]) and the bit rate of MediaRecorder ones ([bitRate]);
+ * - which codec a recording uses ([codecFor]) and its bit rate ([bitRate]; CameraX picks its own
+ *   for H.264 and H.265, see [setsCameraXBitRate]);
  * - whether CameraX Video records 10-bit HLG ([hdrFor]);
  * - the microphone field dimension Audio zoom asks for at a zoom ratio ([microphoneFieldDimension]).
  */
@@ -30,6 +47,12 @@ object VideoEncodingPolicy {
      */
     const val HEVC_BIT_RATE_FACTOR = 0.6
 
+    /** AV1 needs a little less than HEVC. Phone encoders don't reach what slow software ones save. */
+    const val AV1_BIT_RATE_FACTOR = 0.5
+
+    /** The first Android version CameraX and MediaRecorder record AV1 on. */
+    const val AV1_MIN_SDK = 34
+
     /** Never encode below this (very small or slow streams). */
     private const val MIN_BIT_RATE = 1_000_000
 
@@ -37,20 +60,31 @@ object VideoEncodingPolicy {
     data class CodecChoice(val codec: VideoCodec, val reason: String)
 
     /**
-     * The codec for a recording: the [requested] one, except HEVC falls back to
-     * H.264 when no encoder hardware on the phone claims the stream's size and rate.
+     * The codec for a recording: the [requested] one if the phone has encoder hardware that claims
+     * the stream's size and rate ([available]), else H.265 under the same condition, else H.264.
      */
-    fun codecFor(requested: VideoCodec, hevcEncoderAvailable: Boolean): CodecChoice = when {
-        requested == VideoCodec.H264 -> CodecChoice(VideoCodec.H264, "H.264 (as set)")
-        hevcEncoderAvailable -> CodecChoice(VideoCodec.HEVC, "HEVC (as set)")
-        else -> CodecChoice(VideoCodec.H264, "HEVC set, but no HEVC encoder hardware for this size and rate: H.264")
+    fun codecFor(requested: VideoCodec, available: (VideoCodec) -> Boolean): CodecChoice {
+        if (requested == VideoCodec.H264) return CodecChoice(VideoCodec.H264, "H.264 (as set)")
+        if (available(requested)) return CodecChoice(requested, "${requested.name} (as set)")
+        val codec = if (requested != VideoCodec.HEVC && available(VideoCodec.HEVC)) VideoCodec.HEVC else VideoCodec.H264
+        return CodecChoice(codec, "${requested.name} set, but no ${requested.name} encoder for this recording: ${codec.label}")
     }
 
     /** The bit rate for [codec], given the H.264 bit rate a path would use. */
-    fun bitRate(h264BitRate: Int, codec: VideoCodec): Int = when (codec) {
-        VideoCodec.H264 -> h264BitRate
-        VideoCodec.HEVC -> (h264BitRate * HEVC_BIT_RATE_FACTOR).roundToInt().coerceAtLeast(minOf(MIN_BIT_RATE, h264BitRate))
+    fun bitRate(h264BitRate: Int, codec: VideoCodec): Int {
+        val factor = when (codec) {
+            VideoCodec.H264 -> return h264BitRate
+            VideoCodec.HEVC -> HEVC_BIT_RATE_FACTOR
+            VideoCodec.AV1 -> AV1_BIT_RATE_FACTOR
+        }
+        return (h264BitRate * factor).roundToInt().coerceAtLeast(minOf(MIN_BIT_RATE, h264BitRate))
     }
+
+    /**
+     * CameraX has to be told the bit rate: without a recorder profile for AV1 its own default
+     * (18 Mbps at 1080p30) makes files bigger than H.264's.
+     */
+    fun setsCameraXBitRate(codec: VideoCodec): Boolean = codec == VideoCodec.AV1
 
     /** Whether Video records HDR, and why (logged once per bind). */
     data class HdrChoice(val hlg: Boolean, val reason: String)

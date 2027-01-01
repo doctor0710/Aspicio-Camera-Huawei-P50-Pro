@@ -35,6 +35,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LIGHT_MODE = stringPreferencesKey("light_mode")
         /** Set once light_mode has been written with the 4-option meaning (see [LightMode]). */
         val LIGHT_MODE_V2 = booleanPreferencesKey("light_mode_v2")
+        val FOCUS_LIGHT = stringPreferencesKey("focus_light")
         val MACRO_FOCUS = stringPreferencesKey("macro_focus")
         val RESOLUTION = stringPreferencesKey("resolution")
         val SAVE_MODE = stringPreferencesKey("save_mode")
@@ -52,6 +53,7 @@ class UserPreferencesRepository(private val context: Context) {
         val RICH_COLOR = booleanPreferencesKey("rich_color")
         val VIDEO_FRAME_RATE = stringPreferencesKey("video_frame_rate")
         val VIDEO_CODEC = stringPreferencesKey("video_codec")
+        val AUDIO_CODEC = stringPreferencesKey("audio_codec")
         val HDR_VIDEO = booleanPreferencesKey("hdr_video")
         val OPTIMIZE_FPS = booleanPreferencesKey("optimize_fps")
         val AUDIO_ZOOM = booleanPreferencesKey("audio_zoom")
@@ -123,7 +125,7 @@ class UserPreferencesRepository(private val context: Context) {
                 timer = enumOr(preferences[PreferencesKeys.TIMER], TimerMode.OFF),
                 // Never set (or unreadable): Auto Night, the default.
                 lightMode = preferences[PreferencesKeys.LIGHT_MODE].let { stored ->
-                    val mode = enumOr(stored, LightMode.AUTO_NIGHT_SIGHT)
+                    val mode = enumOr(stored, LightMode.AUTO_NIGHT_SIGHT).stored
                     // Older builds stored auto flash as AUTO_NIGHT_SIGHT.
                     if (stored == LightMode.AUTO_NIGHT_SIGHT.name && preferences[PreferencesKeys.LIGHT_MODE_V2] != true) {
                         LightMode.AUTO_FLASH
@@ -131,6 +133,7 @@ class UserPreferencesRepository(private val context: Context) {
                         mode
                     }
                 },
+                focusLight = enumOr(preferences[PreferencesKeys.FOCUS_LIGHT], FocusLightMode.OFF),
                 // The old default AUTO behaved like Off; enumOr maps it (and anything unknown) to OFF.
                 macroFocus = enumOr(preferences[PreferencesKeys.MACRO_FOCUS], MacroMode.OFF),
                 resolution = enumOr(preferences[PreferencesKeys.RESOLUTION], ResolutionMode.MP_12),
@@ -151,6 +154,7 @@ class UserPreferencesRepository(private val context: Context) {
                 richColor = preferences[PreferencesKeys.RICH_COLOR] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
                 videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.HEVC),
+                audioCodec = enumOr(preferences[PreferencesKeys.AUDIO_CODEC], AudioCodec.AAC),
                 hdrVideo = preferences[PreferencesKeys.HDR_VIDEO] ?: false,
                 optimizeFps = preferences[PreferencesKeys.OPTIMIZE_FPS] ?: false,
                 audioZoom = preferences[PreferencesKeys.AUDIO_ZOOM] ?: false,
@@ -228,9 +232,10 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    /** Torch is kept as Off ([LightMode.stored]); CameraViewModel remembers it while the app is open. */
     suspend fun updateLightMode(mode: LightMode) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.LIGHT_MODE] = mode.name
+            preferences[PreferencesKeys.LIGHT_MODE] = mode.stored.name
             preferences[PreferencesKeys.LIGHT_MODE_V2] = true
         }
     }
@@ -277,6 +282,12 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateFocusLight(mode: FocusLightMode) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.FOCUS_LIGHT] = mode.name
+        }
+    }
+
     suspend fun updateTimerLight(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.TIMER_LIGHT] = enabled
@@ -319,6 +330,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateRichColor(enabled: Boolean) = put(PreferencesKeys.RICH_COLOR, enabled)
     suspend fun updateVideoFrameRate(rate: VideoFrameRate) = put(PreferencesKeys.VIDEO_FRAME_RATE, rate.name)
     suspend fun updateVideoCodec(codec: VideoCodec) = put(PreferencesKeys.VIDEO_CODEC, codec.name)
+    suspend fun updateAudioCodec(codec: AudioCodec) = put(PreferencesKeys.AUDIO_CODEC, codec.name)
     suspend fun updateHdrVideo(enabled: Boolean) = put(PreferencesKeys.HDR_VIDEO, enabled)
     suspend fun updateOptimizeFps(enabled: Boolean) = put(PreferencesKeys.OPTIMIZE_FPS, enabled)
     suspend fun updateAudioZoom(enabled: Boolean) = put(PreferencesKeys.AUDIO_ZOOM, enabled)

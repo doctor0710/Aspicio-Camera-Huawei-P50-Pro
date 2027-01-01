@@ -54,6 +54,8 @@ import com.fearmikey.camera.domain.model.DynamicDepth
 import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
+import com.fearmikey.camera.domain.model.FocusLight
+import com.fearmikey.camera.domain.model.FocusLightSequence
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.PanoramaProgress
@@ -90,6 +92,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -161,6 +164,24 @@ class CameraXProvider(
     @Volatile private var focusPinned = false
     /** Long-press lock: lens position (diopters) from the latest preview frame; null until one arrives. */
     @Volatile private var pinnedFocusDistance: Float? = null
+
+    /** The running tap's focus light. Main thread. */
+    private val focusLight = FocusLightSequence()
+    /** [focusLight]'s phase for the preview capture callback (camera thread). */
+    @Volatile private var focusLightPhase = FocusLightSequence.Phase.IDLE
+    /** Exposure since the light last changed, and for which phase. Camera thread only. */
+    private var focusLightAe = AeSettling()
+    private var focusLightAePhase = FocusLightSequence.Phase.IDLE
+    private var focusLightClock: Job? = null
+    /** Starts the tap's scan; null once it runs or when the tap no longer counts. */
+    private var focusLightScan: (() -> Unit)? = null
+    private var focusLightGivenUp: (() -> Unit)? = null
+    /** Waiting for the exposure without the light: a long-press lock, the shutter. */
+    private val afterFocusLight = mutableListOf<(Boolean) -> Unit>()
+    /** The held tap found its focus with the light on: without it, a Camera2 capture couldn't find it again. */
+    @Volatile private var focusedWithLight = false
+    /** The newest preview frame's auto-exposure asks for the flash of its own accord. */
+    @Volatile private var flashRequired = false
     private val viewfinderFocus = FocusMemory()
     // Camera thread only (logPortraitLens).
     private var lensLogDistance = -1f
@@ -215,12 +236,13 @@ class CameraXProvider(
      * another app) and CameraX reopens it at 1x: put the requested zoom back each time it opens.
      * Observed with the lifecycle owner, so it gets the latest state on returning; reapplying the
      * same zoom to an open camera is harmless. The low-light boost is lost the same way (CameraX
-     * clears it when the use cases detach). Neither closes the camera, so this can't loop.
+     * clears it when the use cases detach), and so is the torch. None of them closes the camera, so this can't loop.
      */
     private val cameraOpenObserver = androidx.lifecycle.Observer<CameraState> { state ->
         val cam = camera
         if (state.type == CameraState.Type.OPEN && cam != null) {
             cam.cameraControl.setZoomRatio(hardwareZoom())
+            if (torchOn || focusLight.lightOn) cam.cameraControl.enableTorch(true)
             val boostOff = cam.cameraInfo.lowLightBoostState.value == androidx.camera.core.LowLightBoostState.OFF
             if (NightViewfinder.reappliesBoost(currentMode, torchOn, boostOff)) {
                 Log.i(TAG, "Low-light boost: off after the camera opened, asking for it again")
@@ -277,7 +299,8 @@ class CameraXProvider(
     private val enhanceStopCache = mutableMapOf<String, LensStops>()
 
     private val actionSound = MediaActionSound().apply {
-        // Preloaded so the chimes play without decode latency.
+        // Preloaded so they play without decode latency.
+        load(MediaActionSound.SHUTTER_CLICK)
         load(MediaActionSound.START_VIDEO_RECORDING)
         load(MediaActionSound.STOP_VIDEO_RECORDING)
     }
@@ -369,8 +392,10 @@ class CameraXProvider(
         val videoResolution: com.fearmikey.camera.domain.model.VideoResolution,
         /** HDR video asked for (Video modes); whether the camera can is resolved at bind time. */
         val hdrVideo: Boolean = false,
-        /** Video format is H.265, and the phone encodes this size and rate in hardware ([videoCodecFor]). */
-        val hevc: Boolean = false,
+        /** What the recorder is asked for in SDR ([videoCodecFor]); H.264 = the camera's default. */
+        val videoCodec: com.fearmikey.camera.domain.model.VideoCodec = com.fearmikey.camera.domain.model.VideoCodec.H264,
+        /** Audio format is Opus, and the phone can encode it ([opusWanted]). */
+        val opus: Boolean = false,
         /** A frame rate the recorder has to be told, 60 (build time); null = 30 or Auto. */
         val recorderFps: Int? = null,
         /** The recorder takes its sound from an external mic ([externalMicWanted]); an audio source is build time. */
@@ -418,9 +443,10 @@ class CameraXProvider(
             // All video modes bind the same use cases (Slow motion / Time lapse record through
             // Camera2, but share the preview), so switching between them only rebinds for recorderFps.
             video = video,
-            videoResolution = currentPrefs.videoResolution,
+            videoResolution = recordedResolution(currentPrefs, selector),
             hdrVideo = video && currentPrefs.hdrVideo,
-            hevc = video && videoCodecFor(currentPrefs).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC,
+            videoCodec = if (video) videoCodecFor(currentPrefs, selector).codec else com.fearmikey.camera.domain.model.VideoCodec.H264,
+            opus = video && opusWanted(currentPrefs),
             // Slow motion and Time lapse record through Camera2 and keep the session they had.
             recorderFps = if (currentMode == CameraMode.VIDEO) VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps) else null,
             externalMic = video && externalMicWanted(),
@@ -442,7 +468,7 @@ class CameraXProvider(
     override val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean> = _wideVideoViewfinder
 
     private fun showShape(spec: BindingSpec) {
-        _wideVideoViewfinder.value = spec.preview.aspectRatio != currentPrefs.aspectRatio
+        _wideVideoViewfinder.value = spec.video && currentPrefs.aspectRatio != DomainAspectRatio.RATIO_16_9
     }
 
     /** Sound is on, and [ExternalMics] would record it with an external mic. */
@@ -463,13 +489,17 @@ class CameraXProvider(
     }
 
     /** What Video mode records SDR with; HDR is always H.265. */
-    private fun videoCodecFor(prefs: UserPreferences): VideoEncodingPolicy.CodecChoice {
-        val (w, h) = VideoStreamPolicy.snapshotTarget(prefs.videoResolution)
-        return VideoEncodingPolicy.codecFor(prefs.videoCodec, HevcEncoders.supports(w, h, prefs.videoFrameRate.fps ?: 30))
+    private fun videoCodecFor(prefs: UserPreferences, selector: CameraSelector? = lastCameraSelector): VideoEncodingPolicy.CodecChoice {
+        val (w, h) = VideoStreamPolicy.snapshotTarget(recordedResolution(prefs, selector))
+        return VideoEncodingPolicy.codecFor(prefs.videoCodec) { VideoEncoders.supports(it, w, h, prefs.videoFrameRate.fps ?: 30) }
     }
 
-    /** The bound recorder was asked for H.265 in SDR. */
-    private var boundVideoHevc = false
+    private fun opusWanted(prefs: UserPreferences): Boolean =
+        prefs.audioCodec == com.fearmikey.camera.domain.model.AudioCodec.OPUS && opusEncoderAvailable
+
+    /** What the bound recorder was asked for in SDR, and whether its sound is Opus. */
+    private var boundVideoCodec = com.fearmikey.camera.domain.model.VideoCodec.H264
+    private var boundOpus = false
 
     /** The bound ImageCapture writes Ultra HDR (JPEG_R); in-memory captures then get JPEG_R images. */
     @Volatile private var ultraHdrBound = false
@@ -515,7 +545,8 @@ class CameraXProvider(
         val aspectStrategy = when (spec.preview.aspectRatio) {
             DomainAspectRatio.RATIO_4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
             DomainAspectRatio.RATIO_16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-            DomainAspectRatio.RATIO_FULL -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            // Both show, and crop their photos to, a part of the 4:3 picture.
+            DomainAspectRatio.RATIO_FULL, DomainAspectRatio.RATIO_1_1 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
         }
 
         // Aim for the sensor's full resolution (binning reduces it to ~12MP later). MAX also
@@ -713,7 +744,12 @@ class CameraXProvider(
         // Then the preview binds without it and HybridCaptureEngine records through Camera2.
         lensVideoViaCamera2 = spec.video && LensSelectors.idOf(cameraSelector) != null &&
             !lensHasRecorderQualities(provider, cameraSelector)
-        fun buildVideoCapture(dynamicRange: androidx.camera.core.DynamicRange, hevc: Boolean): VideoCapture<Recorder> {
+        fun buildVideoCapture(
+            dynamicRange: androidx.camera.core.DynamicRange,
+            codec: com.fearmikey.camera.domain.model.VideoCodec,
+            opus: Boolean,
+        ): VideoCapture<Recorder> {
+            val fps = recorderFps(provider, cameraSelector, spec, preview.takeIf { it === keptPreview }, dynamicRange)
             val qualitySelector = when (spec.videoResolution) {
                 com.fearmikey.camera.domain.model.VideoResolution.RES_4K ->
                     QualitySelector.from(Quality.UHD, FallbackStrategy.lowerQualityThan(Quality.UHD))
@@ -727,7 +763,16 @@ class CameraXProvider(
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
                 .apply { if (spec.externalMic) useExternalMic() }
-                .apply { if (hevc) setVideoMimeType(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC) }
+                .apply {
+                    if (codec != com.fearmikey.camera.domain.model.VideoCodec.H264) setVideoMimeType(codec.mimeType)
+                    if (VideoEncodingPolicy.setsCameraXBitRate(codec)) {
+                        val width = runCatching { recorderSize(provider.getCameraInfo(cameraSelector), spec.videoResolution, dynamicRange)?.width }
+                            .getOrNull() ?: VideoStreamPolicy.snapshotTarget(spec.videoResolution).first
+                        val h264 = com.fearmikey.camera.domain.model.LensVideo.h264BitRate(width, fps ?: 30)
+                        setTargetVideoEncodingBitRate(VideoEncodingPolicy.bitRate(h264, codec))
+                    }
+                    if (opus) recordOpus()
+                }
                 // Also at 0 dB, where it only listens for sound the microphone can't take.
                 .setMicLevelProcessor(MicLevelProcessor({ micClip }, ::showSoundWarning))
                 .build()
@@ -735,10 +780,7 @@ class CameraXProvider(
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
                 .setTargetRotation(targetRotation)
                 .setDynamicRange(dynamicRange)
-                .apply {
-                    recorderFps(provider, cameraSelector, spec, preview.takeIf { it === keptPreview }, dynamicRange)
-                        ?.let { setTargetFrameRate(android.util.Range(it, it)) }
-                }
+                .apply { fps?.let { setTargetFrameRate(android.util.Range(it, it)) } }
                 .also { watchSession(it, bindNumber) }
                 .build()
         }
@@ -746,9 +788,12 @@ class CameraXProvider(
         var videoRange = if (wantVideo && spec.hdrVideo && hlgSupported(provider, cameraSelector)) {
             androidx.camera.core.DynamicRange.HLG_10_BIT
         } else androidx.camera.core.DynamicRange.SDR
-        fun hevcFor(range: androidx.camera.core.DynamicRange) = spec.hevc && range == androidx.camera.core.DynamicRange.SDR
-        var videoHevc = hevcFor(videoRange)
-        videoCapture = if (wantVideo) buildVideoCapture(videoRange, videoHevc) else null
+        // HLG stays H.265, which CameraX picks for it.
+        fun codecIn(range: androidx.camera.core.DynamicRange) =
+            if (range == androidx.camera.core.DynamicRange.SDR) spec.videoCodec else com.fearmikey.camera.domain.model.VideoCodec.H264
+        var videoCodec = codecIn(videoRange)
+        var opus = spec.opus
+        videoCapture = if (wantVideo) buildVideoCapture(videoRange, videoCodec, opus) else null
 
         // Only bind what's necessary for the current mode.
         val useCases = mutableListOf<UseCase>(preview, imageCapture!!)
@@ -799,8 +844,8 @@ class CameraXProvider(
                     Log.w(TAG, "HDR video: bind with HLG 10-bit failed, falling back to SDR")
                     videoCapture?.let { useCases.remove(it) }
                     videoRange = androidx.camera.core.DynamicRange.SDR
-                    videoHevc = hevcFor(videoRange)
-                    videoCapture = buildVideoCapture(videoRange, videoHevc).also { useCases.add(it) }
+                    videoCodec = codecIn(videoRange)
+                    videoCapture = buildVideoCapture(videoRange, videoCodec, opus).also { useCases.add(it) }
                     try {
                         provider.unbindAll()
                         bound = bindAll()
@@ -809,12 +854,13 @@ class CameraXProvider(
                         Log.e(TAG, "SDR video fallback binding FAILED: ${e3.message}")
                     }
                 }
-                // The encoder lists H.265 for this size, but CameraX refuses it: the camera's own codec.
-                if (bound == null && videoHevc && videoCapture != null) {
-                    Log.w(TAG, "Video format: bind with H.265 failed, using the camera's default codec")
+                // The encoder lists the format for this size, but CameraX refuses it: the camera's own codecs.
+                if (bound == null && (opus || videoCodec != com.fearmikey.camera.domain.model.VideoCodec.H264) && videoCapture != null) {
+                    Log.w(TAG, "Video format: bind with ${videoCodec.label}${if (opus) " and Opus" else ""} failed, using the camera's default codecs")
                     videoCapture?.let { useCases.remove(it) }
-                    videoHevc = false
-                    videoCapture = buildVideoCapture(videoRange, videoHevc).also { useCases.add(it) }
+                    videoCodec = com.fearmikey.camera.domain.model.VideoCodec.H264
+                    opus = false
+                    videoCapture = buildVideoCapture(videoRange, videoCodec, opus).also { useCases.add(it) }
                     try {
                         provider.unbindAll()
                         bound = bindAll()
@@ -881,7 +927,8 @@ class CameraXProvider(
         Log.i(TAG, "bindUseCases: ${android.os.SystemClock.elapsedRealtime() - bindStartMs} ms on the main thread")
         val videoBound = bound != null && videoCapture != null && boundUseCases.any { it === videoCapture }
         boundVideoHlg = videoBound && videoRange == androidx.camera.core.DynamicRange.HLG_10_BIT
-        boundVideoHevc = videoBound && videoHevc
+        boundVideoCodec = if (videoBound) videoCodec else com.fearmikey.camera.domain.model.VideoCodec.H264
+        boundOpus = videoBound && opus
         streamMinFrameDurationNs = if (videoBound) {
             videoStreamMinFrameDurationNs(bound!!, preview, spec.videoResolution, videoRange)
         } else null
@@ -899,6 +946,7 @@ class CameraXProvider(
         }
         // The session restarted: what a tap or long-press held does not carry over (and a frozen
         // exposure must not be re-applied to a session that hasn't metered yet).
+        cancelFocusLight()
         val hadFocusHold = focusHeld
         resetFocusHold()
         loggedStabilization = null
@@ -929,7 +977,7 @@ class CameraXProvider(
     private fun appStabilizerRequest(prefs: UserPreferences, selector: CameraSelector?) = AppStabilizerPolicy.Request(
         standard = prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD,
         frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA,
-        fullHd = prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
+        fullHd = recordedResolution(prefs, selector) == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
         fps = prefs.videoFrameRate.fps,
         hdr = prefs.hdrVideo,
     )
@@ -1329,7 +1377,7 @@ class CameraXProvider(
             currentPrefs.videoStabilization != com.fearmikey.camera.domain.model.VideoStabilization.STRONG &&
             VideoStabilizationPolicy.forZoom(
                 currentPrefs.videoStabilization, totalZoom(), strongForZoom, videoModes,
-                guaranteedSize = currentPrefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P &&
+                guaranteedSize = recordedResolution(currentPrefs) == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P &&
                     (currentPrefs.videoFrameRate.fps ?: 30) <= 30,
             ) == com.fearmikey.camera.domain.model.VideoStabilization.STRONG
     }
@@ -1706,6 +1754,7 @@ class CameraXProvider(
     override fun setMode(mode: CameraMode) {
         if (mode == currentMode) return
         if (currentMode == CameraMode.PANORAMA) cancelPanorama()
+        cancelFocusLight()
         currentMode = mode
         synchronized(lowLightFps) { lowLightFps.reset() } // Optimize FPS starts over in Video
         // The low-light chip only exists in Photo; re-arm it for the next visit.
@@ -1728,6 +1777,7 @@ class CameraXProvider(
             (prefs.mirrorSelfies != currentPrefs.mirrorSelfies) || // video mirror mode (build time)
             (prefs.hdrVideo != currentPrefs.hdrVideo) || // VideoCapture dynamic range (build time)
             (videoCodecFor(prefs).codec != videoCodecFor(currentPrefs).codec) || // Recorder codec (build time)
+            (opusWanted(prefs) != opusWanted(currentPrefs)) || // Recorder audio codec (build time)
             (prefs.ultraHdr != currentPrefs.ultraHdr) || // ImageCapture output format (build time)
             (VideoStreamPolicy.recorderFpsWanted(prefs.videoFrameRate.fps) !=
                 VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps)) // encoder rate (build time)
@@ -1769,21 +1819,51 @@ class CameraXProvider(
         }
     }
 
-    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         Log.i(TAG, "capturePhoto: mode=$currentMode, resolution=${currentPrefs.resolution}, output=${if (ultraHdrBound) "JPEG_R" else "JPEG"}")
         when {
             currentMode == CameraMode.PANORAMA -> {
                 if (!isPanoramaActive) startPanorama({}, onError) else stopPanorama(onSuccess, onError)
             }
-            currentMode == CameraMode.PORTRAIT -> withSetShutter { capturePortrait(onSuccess, onError) }
+            currentMode == CameraMode.PORTRAIT -> withSetShutter { capturePortrait(onSuccess, onError, onTaken) }
             currentMode == CameraMode.SCAN -> onError(Exception("Scan mode captures with captureDocument"))
             currentMode == CameraMode.SLOW_MO -> onError(Exception("Capture photo not supported in Slow Mo mode."))
             currentPrefs.resolution == ResolutionMode.MP_12 && !isFrontCamera ->
-                withSetShutter { captureBinnedPhoto(onSuccess, onError) }
+                withSetShutter { captureBinnedPhoto(onSuccess, onError, onTaken) }
             else -> withSetShutter {
                 val extra = extraCrop()
-                if (extra > 1f) captureExtendedZoomPhoto(extra, onSuccess, onError) else captureSinglePhoto(onSuccess, onError)
+                if (extra > 1f) captureExtendedZoomPhoto(extra, onSuccess, onError, onTaken = onTaken)
+                else captureSinglePhoto(onSuccess, onError, onTaken = onTaken)
             }
+        }
+    }
+
+    private var waitingShot: Job? = null
+
+    /**
+     * [capturePhoto] for a shot that Camera2 gave up on, right after [restore]: binding runs later, so
+     * the photo waits until the viewfinder delivers frames again and its exposure has settled.
+     */
+    fun capturePhotoOnceReady(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
+        waitingShot = scope.launch {
+            // Someone who has left the app must not come back to a photo being taken.
+            val lifecycle = lastLifecycleOwner?.lifecycle
+            fun onScreen() = lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == true
+            val running = withTimeoutOrNull(RESTORE_TIMEOUT_MS) {
+                while (onScreen() && (camera == null || !sessionGate.ready)) delay(READY_POLL_MS)
+                onScreen()
+            } ?: false
+            if (running) withTimeoutOrNull(EXPOSURE_TIMEOUT_MS) {
+                while (viewfinderReading?.metered == null) delay(READY_POLL_MS)
+            }
+            // The mode or camera may have been changed meanwhile.
+            when {
+                !running -> onError(IllegalStateException("The camera didn't come back"))
+                currentMode != CameraMode.PHOTO || isFrontCamera -> onError(IllegalStateException("Mode or camera changed"))
+                else -> capturePhoto(onSuccess, onError, onTaken)
+            }
+        }.also { job ->
+            job.invokeOnCompletion { if (it is kotlinx.coroutines.CancellationException) onError(IllegalStateException("Camera closed")) }
         }
     }
 
@@ -2051,22 +2131,28 @@ class CameraXProvider(
     }
 
     /**
-     * What the CameraX recording is encoded with, for the log: HEVC Main10 for HLG; for SDR, HEVC
-     * or the camera's default recorder profile, usually H.264 ([videoCodecFor]). CameraX's
+     * What the CameraX recording is encoded with, for the log: HEVC Main10 for HLG; for SDR, the set
+     * format or the camera's default recorder profile, usually H.264 ([videoCodecFor]). CameraX's
      * Recorder gives no access to the microphone, so Audio zoom can't apply here.
      */
     private fun videoFormatNote(): String {
         val codec = when {
             boundVideoHlg -> "HLG 10-bit, HEVC"
-            boundVideoHevc -> "SDR, HEVC"
-            videoCodecFor(currentPrefs).codec == com.fearmikey.camera.domain.model.VideoCodec.HEVC ->
-                "SDR, camera's default codec (H.265 was refused)"
+            boundVideoCodec != com.fearmikey.camera.domain.model.VideoCodec.H264 -> "SDR, $boundVideoCodec: ${videoCodecFor(currentPrefs).reason}"
+            videoCodecFor(currentPrefs).codec != com.fearmikey.camera.domain.model.VideoCodec.H264 ->
+                "SDR, camera's default codec (${videoCodecFor(currentPrefs).codec.label} was refused)"
             else -> "SDR, camera's default codec: ${videoCodecFor(currentPrefs).reason}"
         }
         val zoom = if (currentPrefs.audioZoom && currentPrefs.recordAudio) {
             ", audio zoom unavailable (CameraX Recorder has no microphone access)"
         } else ""
-        return codec + zoom
+        val sound = when {
+            !currentPrefs.recordAudio -> ", no sound"
+            boundOpus -> ", Opus"
+            opusWanted(currentPrefs) -> ", camera's default sound format (Opus was refused)"
+            else -> ""
+        }
+        return codec + sound + zoom
     }
 
     /**
@@ -2127,8 +2213,8 @@ class CameraXProvider(
         activeRecording?.resume()
     }
 
-    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
-        captureSinglePhoto(onSuccess, onError)
+    override fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
+        captureSinglePhoto(onSuccess, onError, onTaken = onTaken)
     }
 
     override fun updateManualConfig(config: ProConfig) {
@@ -2192,6 +2278,8 @@ class CameraXProvider(
                 c2.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES),
                 streamMap(info),
             ),
+            videoResolutions = videoResolutions(info),
+            hasFlashUnit = info.hasFlashUnit(),
         )
     }
 
@@ -2318,10 +2406,16 @@ class CameraXProvider(
 
     override fun setTorchEnabled(enabled: Boolean) {
         torchOn = enabled
+        applyLight()
+    }
+
+    /** The rear light as [setTorchEnabled] and the focus light want it together. */
+    private fun applyLight() {
         val cam = camera ?: return
-        cam.cameraControl.enableTorch(enabled)
+        val on = torchOn || focusLight.lightOn
+        cam.cameraControl.enableTorch(on)
         // The torch switches the boost off (CameraX: the last one set wins).
-        if (enabled) lowLightBoostOn = false else applyLowLightBoost(cam)
+        if (on) lowLightBoostOn = false else applyLowLightBoost(cam)
     }
 
     override fun playShutterSound() {
@@ -2418,7 +2512,7 @@ class CameraXProvider(
         documentListener = listener
     }
 
-    override fun captureDocument(onCaptured: (Bitmap, DetectedDocument?) -> Unit, onError: (Exception) -> Unit) {
+    override fun captureDocument(onCaptured: (Bitmap, DetectedDocument?) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         if (currentMode != CameraMode.SCAN) {
             onError(IllegalStateException("Not in Scan mode"))
             return
@@ -2428,7 +2522,7 @@ class CameraXProvider(
             val document = DocumentScanner.detect(bitmap)
             Log.i(TAG, "Scan: ${bitmap.width}x${bitmap.height}, document ${document?.let { if (it.certain) "found" else "uncertain" } ?: "not found"}")
             withContext(Dispatchers.Main) { onCaptured(bitmap, document) }
-        }, onError = onError, maxPixels = SCAN_MAX_PIXELS)
+        }, onError = onError, onTaken = onTaken, maxPixels = SCAN_MAX_PIXELS)
     }
 
     override fun saveDocument(page: Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
@@ -2500,6 +2594,7 @@ class CameraXProvider(
                 viewfinderReading = reading
                 if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
+                trackFocusLight(result)
                 viewfinderFocus.update(reading.focus, result[android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP] ?: System.nanoTime())
                 trackStabilization(result)
                 traceZoom(request, result)
@@ -2513,6 +2608,8 @@ class CameraXProvider(
                 clipData?.onResult(request, result)
                 trackVideoLowLight(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
+                // Lit by the focus light, the scene says nothing about how dark it is.
+                if (focusLightPhase != FocusLightSequence.Phase.IDLE) return
                 if (++lowLightFrameCounter % 15 != 0) return
                 val exposure = result[android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME] ?: return
                 val iso = result[android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY] ?: return
@@ -2572,7 +2669,7 @@ class CameraXProvider(
     /** [ranges] plus (60, 60) on a camera known to do it unlisted, when 60 fps is set. */
     private fun withUnlisted60(ranges: List<VideoStreamPolicy.FpsRange>, cameraId: String, fps: Int?) =
         com.fearmikey.camera.domain.model.UnlistedFps60.ranges(
-            ranges, FrameRateSupport.unlisted(cameraId), currentPrefs.videoResolution, fps
+            ranges, FrameRateSupport.unlisted(cameraId), recordedResolution(currentPrefs), fps
         )
 
     private fun aeFpsRanges(cam: Camera): List<VideoStreamPolicy.FpsRange> = aeFpsRanges(cam.cameraInfo)
@@ -2620,22 +2717,54 @@ class CameraXProvider(
         androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
             .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
 
+    private val videoResolutionCache = java.util.concurrent.ConcurrentHashMap<String, Set<com.fearmikey.camera.domain.model.VideoResolution>>()
+
+    /** The resolutions the camera records; null = can't be read. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun videoResolutions(info: androidx.camera.core.CameraInfo): Set<com.fearmikey.camera.domain.model.VideoResolution>? = try {
+        videoResolutionCache.getOrPut(androidx.camera.camera2.interop.Camera2CameraInfo.from(info).cameraId) {
+            VideoStreamPolicy.videoResolutions(
+                recorderQualities(info, androidx.camera.core.DynamicRange.SDR).keys,
+                streamMap(info)?.getOutputSizes(android.media.MediaRecorder::class.java).orEmpty().map { it.width to it.height },
+            )
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't read the video sizes: ${e.message}")
+        null
+    }
+
+    /** What Video records on this camera: the Resolution setting, or 1080p where the camera has no 4K. */
+    private fun recordedResolution(
+        prefs: UserPreferences, selector: CameraSelector? = lastCameraSelector,
+    ): com.fearmikey.camera.domain.model.VideoResolution {
+        val chosen = prefs.videoResolution
+        if (chosen != com.fearmikey.camera.domain.model.VideoResolution.RES_4K) return chosen
+        val info = selector?.let { s -> runCatching { cameraProvider?.getCameraInfo(s) }.getOrNull() } ?: return chosen
+        return VideoStreamPolicy.recordedResolution(videoResolutions(info), chosen)
+    }
+
+    /** The recorder qualities the camera has, by their policy name. */
+    private fun recorderQualities(
+        info: androidx.camera.core.CameraInfo, dynamicRange: androidx.camera.core.DynamicRange,
+    ): Map<VideoStreamPolicy.RecorderQuality, Quality> {
+        val qualities = Recorder.getVideoCapabilities(info).getSupportedQualities(dynamicRange)
+        return mapOf(
+            VideoStreamPolicy.RecorderQuality.UHD to Quality.UHD,
+            VideoStreamPolicy.RecorderQuality.FHD to Quality.FHD,
+            VideoStreamPolicy.RecorderQuality.HD to Quality.HD,
+            VideoStreamPolicy.RecorderQuality.SD to Quality.SD,
+        ).filterValues { it in qualities }
+    }
+
     /** The size the QualitySelector resolves to for [resolution]. */
     private fun recorderSize(
         info: androidx.camera.core.CameraInfo,
         resolution: com.fearmikey.camera.domain.model.VideoResolution,
         dynamicRange: androidx.camera.core.DynamicRange,
     ): android.util.Size? {
-        val qualities = Recorder.getVideoCapabilities(info).getSupportedQualities(dynamicRange)
-        val byPolicy = mapOf(
-            VideoStreamPolicy.RecorderQuality.UHD to Quality.UHD,
-            VideoStreamPolicy.RecorderQuality.FHD to Quality.FHD,
-            VideoStreamPolicy.RecorderQuality.HD to Quality.HD,
-            VideoStreamPolicy.RecorderQuality.SD to Quality.SD,
-        )
-        val supported = byPolicy.filterValues { it in qualities }.keys
-        return VideoStreamPolicy.recorderQuality(resolution, supported)
-            ?.let { QualitySelector.getResolution(info, byPolicy.getValue(it)) }
+        val qualities = recorderQualities(info, dynamicRange)
+        return VideoStreamPolicy.recorderQuality(resolution, qualities.keys)
+            ?.let { QualitySelector.getResolution(info, qualities.getValue(it)) }
     }
 
     private fun minFrameNs(
@@ -2697,7 +2826,7 @@ class CameraXProvider(
         cam.cameraControl.setExposureCompensationIndex(index.coerceIn(range.lower, range.upper))
     }
 
-    override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {
+    override fun focusAt(x: Float, y: Float, lock: Boolean, light: Boolean, onComplete: (Boolean) -> Unit) {
         val camera = camera ?: return
 
         // The viewfinder maps normalized coordinates through PreviewView's factory (handles
@@ -2707,6 +2836,9 @@ class CameraXProvider(
         val point = meteringPointProvider?.invoke(x, y, size)
             ?: SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(x, y, size)
 
+        // The last tap's light may still be on or just off: the scene was dark then.
+        val dark = focusLight.phase != FocusLightSequence.Phase.IDLE || autoNight.dark ||
+            FocusLight.isDark(viewfinderReading?.latest, flashRequired)
         // Replaces whatever was held, including a long-press lock's frozen exposure.
         resetFocusHold()
         val request = focusRequest
@@ -2726,23 +2858,122 @@ class CameraXProvider(
             .disableAutoCancel()
             .build()
 
-        val future = camera.cameraControl.startFocusAndMetering(action)
-        future.addListener({
+        var done = false
+        fun finish(focused: Boolean) {
             // Replaced by a newer tap, cancelled or the session restarted: CameraX fails the old
             // future, which must not be reported as a failed scan of the new request.
-            if (request != focusRequest) return@addListener
-            val focused = !hasAutofocus || try {
-                future.get().isFocusSuccessful
-            } catch (e: Exception) {
-                false
-            }
+            if (request != focusRequest || done) return
+            done = true
+            if (focused && focusLight.lightOn) focusedWithLight = true
+            runFocusLight(focusLight.scanDone(SystemClock.elapsedRealtime()), if (focused) "focused" else "not focused")
             if (!focused) {
-                meterOnly(camera, point)
+                meterOnly(camera, point, request)
             } else if (lock) {
-                pinFocus(request)
+                // Exposure freezes as it is without the light.
+                endFocusLight { settled -> if (settled && request == focusRequest) pinFocus(request) }
             }
             onComplete(focused)
-        }, mainExecutor)
+        }
+        val scan = {
+            val future = camera.cameraControl.startFocusAndMetering(action)
+            future.addListener({
+                finish(!hasAutofocus || try {
+                    future.get().isFocusSuccessful
+                } catch (e: Exception) {
+                    false
+                })
+            }, mainExecutor)
+        }
+        if (light && dark && hasAutofocus && !torchOn && camera.cameraInfo.hasFlashUnit()) {
+            focusLightScan = scan
+            focusLightGivenUp = { finish(false) }
+            runFocusLight(focusLight.start(SystemClock.elapsedRealtime()), "tap in the dark")
+        } else {
+            scan()
+        }
+    }
+
+    /** Does what [focusLight] says; [why] is for the log. */
+    private fun runFocusLight(steps: List<FocusLightSequence.Step>, why: String = "") {
+        focusLightPhase = focusLight.phase
+        for (step in steps) when (step) {
+            FocusLightSequence.Step.LIGHT_ON, FocusLightSequence.Step.LIGHT_OFF -> {
+                Log.i(TAG, "Focus light: ${if (focusLight.lightOn) "on" else "off"} ($why)")
+                applyLight()
+            }
+            FocusLightSequence.Step.SCAN -> focusLightScan?.let {
+                focusLightScan = null
+                it()
+            }
+            FocusLightSequence.Step.GIVE_UP -> focusLightGivenUp?.invoke()
+            FocusLightSequence.Step.SETTLED -> Log.i(TAG, "Focus light: exposure measured without it ($why)")
+        }
+        if (focusLight.phase == FocusLightSequence.Phase.IDLE) {
+            focusLightGivenUp = null
+            releaseFocusLightWaiters(true)
+        } else if (focusLightClock?.isActive != true) {
+            focusLightClock = scope.launch {
+                while (focusLight.phase != FocusLightSequence.Phase.IDLE) {
+                    delay(FOCUS_LIGHT_TICK_MS)
+                    val due = focusLight.tick(SystemClock.elapsedRealtime())
+                    if (due.isNotEmpty()) runFocusLight(due, "time is up")
+                }
+            }
+        }
+    }
+
+    private fun releaseFocusLightWaiters(settled: Boolean) {
+        val waiting = afterFocusLight.toList()
+        afterFocusLight.clear()
+        waiting.forEach { it(settled) }
+    }
+
+    override fun endFocusLight(then: (Boolean) -> Unit) {
+        val steps = focusLight.shutter(SystemClock.elapsedRealtime())
+        if (focusLight.phase == FocusLightSequence.Phase.IDLE) {
+            then(true)
+            return
+        }
+        afterFocusLight += then
+        if (steps.isNotEmpty()) runFocusLight(steps, "shutter")
+    }
+
+    override fun cancelFocusLight() {
+        val steps = focusLight.abort()
+        focusLightScan = null
+        focusLightPhase = focusLight.phase
+        if (steps.isNotEmpty()) {
+            Log.i(TAG, "Focus light: off (camera let go of)")
+            applyLight()
+        }
+        focusLightGivenUp = null
+        releaseFocusLightWaiters(false)
+    }
+
+    /** Camera thread, every preview frame: tells [focusLight] when exposure and white balance have followed the light. */
+    private fun trackFocusLight(result: android.hardware.camera2.TotalCaptureResult) {
+        val asksForFlash = result[android.hardware.camera2.CaptureResult.CONTROL_AE_STATE] ==
+            android.hardware.camera2.CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+        // With the flash set to On a camera may say so in any light.
+        flashRequired = asksForFlash && result[android.hardware.camera2.CaptureResult.CONTROL_AE_MODE] !=
+            android.hardware.camera2.CaptureResult.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+        val phase = focusLightPhase
+        if (phase != focusLightAePhase) {
+            focusLightAePhase = phase
+            focusLightAe = AeSettling()
+        }
+        if (phase != FocusLightSequence.Phase.LIGHTING && phase != FocusLightSequence.Phase.SETTLING) return
+        val lit = result[android.hardware.camera2.CaptureResult.FLASH_MODE] == android.hardware.camera2.CaptureResult.FLASH_MODE_TORCH
+        val asAsked = lit == (torchOn || phase == FocusLightSequence.Phase.LIGHTING)
+        if (asAsked) focusLightAe.update(result)
+        val awb = result[android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE]
+        val settled = (focusLightAe.converged || focusLightAe.pinned || asksForFlash) &&
+            awb != android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE_SEARCHING
+        mainExecutor.execute {
+            if (focusLight.phase != phase) return@execute
+            val steps = focusLight.frame(asAsked, settled, SystemClock.elapsedRealtime())
+            if (steps.isNotEmpty()) runFocusLight(steps, "settled")
+        }
     }
 
     /**
@@ -2750,7 +2981,7 @@ class CameraXProvider(
      * viewfinder until the next tap): keep exposure on the spot and hand the lens back to
      * continuous autofocus. Tapping the sky to expose for it ends up here.
      */
-    private fun meterOnly(camera: Camera, point: androidx.camera.core.MeteringPoint) {
+    private fun meterOnly(camera: Camera, point: androidx.camera.core.MeteringPoint, request: Int) {
         if (camera !== this.camera) return
         val action = FocusMeteringAction.Builder(
             point,
@@ -2758,11 +2989,12 @@ class CameraXProvider(
         )
             .disableAutoCancel()
             .build()
-        if (camera.cameraInfo.isFocusMeteringSupported(action)) {
-            camera.cameraControl.startFocusAndMetering(action)
-        } else {
-            camera.cameraControl.cancelFocusAndMetering()
-        }
+        // Metering alone doesn't take the lens out of AUTO (CameraX 1.7): only canceling does.
+        camera.cameraControl.cancelFocusAndMetering().addListener({
+            if (request == focusRequest && camera.cameraInfo.isFocusMeteringSupported(action)) {
+                camera.cameraControl.startFocusAndMetering(action)
+            }
+        }, mainExecutor)
     }
 
     /**
@@ -2771,7 +3003,7 @@ class CameraXProvider(
      * [AE_SETTLE_TIMEOUT_MS], e.g. a flickering scene that never reports converged).
      */
     private fun pinFocus(request: Int) {
-        pinnedFocusDistance = null
+        if (!focusedWithLight) pinnedFocusDistance = null
         focusPinned = true
         aeLockPending = true
         aeLockTimeout = scope.launch {
@@ -2811,10 +3043,8 @@ class CameraXProvider(
 
     /** Camera thread, every preview frame. */
     private fun trackPinnedFocus(result: android.hardware.camera2.TotalCaptureResult) {
-        if (!focusPinned) {
-            aeSettledFrames = 0
-            return
-        }
+        if (!focusPinned) aeSettledFrames = 0
+        if (!focusPinned && !focusedWithLight) return
         result[android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE]?.let { pinnedFocusDistance = it }
         if (!aeLockPending) return
         val ae = result[android.hardware.camera2.CaptureResult.CONTROL_AE_STATE]
@@ -2840,10 +3070,10 @@ class CameraXProvider(
     }
 
     /**
-     * Lens position (diopters) of an active long-press lock, for captures that leave CameraX
-     * (HybridCaptureEngine hands it to Camera2Provider); null without a lock.
+     * Lens position (diopters) of an active long-press lock or of a tap focused with the light, for
+     * captures that leave CameraX (HybridCaptureEngine hands it to Camera2Provider); null without one.
      */
-    fun lockedFocusDistance(): Float? = if (focusPinned) pinnedFocusDistance else null
+    fun lockedFocusDistance(): Float? = if (focusPinned || focusedWithLight) pinnedFocusDistance else null
 
     /** Where the viewfinder was in focus a moment ago, for a Night burst whose own autofocus finds nothing (NightFocus). */
     fun viewfinderFocus(): NightFocus.Reading? = viewfinderFocus.recent()
@@ -2857,7 +3087,11 @@ class CameraXProvider(
         focusHeld = false
         focusPoint = null
         focusPinned = false
+        focusedWithLight = false
         pinnedFocusDistance = null
+        focusLightScan = null
+        focusLightGivenUp = null
+        runFocusLight(focusLight.release(SystemClock.elapsedRealtime()), "focus released")
         aeLockPending = false
         aeLockTimeout?.cancel()
         aeLockTimeout = null
@@ -2880,12 +3114,10 @@ class CameraXProvider(
 
     /**
      * Long/short crop that makes a photo match the viewfinder, or null when the capture stream
-     * already has its shape: only the full-screen viewfinder crops (the 4:3 stream).
+     * already has its shape: only the full-screen and square viewfinders crop (the 4:3 stream).
      */
     private fun photoCropAspect(): Float? =
-        if (currentPrefs.aspectRatio == DomainAspectRatio.RATIO_FULL) {
-            FrameGeometry.photoAspect(currentPrefs.aspectRatio, viewfinderWOverH)
-        } else null
+        FrameGeometry.streamCropAspect(currentMode, currentPrefs.aspectRatio, viewfinderWOverH)
 
     /**
      * Crops photos saved by CameraX to the viewfinder. The ratio is given in the target
@@ -2923,6 +3155,9 @@ class CameraXProvider(
     }
 
     override fun unbind() {
+        cancelFocusLight()
+        waitingShot?.cancel()
+        waitingShot = null
         cameraProvider?.unbindAll()
         letGoOfAppStabilizer()
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
@@ -3098,6 +3333,7 @@ class CameraXProvider(
     private fun captureUprightBitmap(
         onBitmap: suspend (Bitmap) -> Unit,
         onError: (Exception) -> Unit,
+        onTaken: () -> Unit,
         maxPixels: Long = Long.MAX_VALUE,
         /** Memory ran out before the bitmap was ready: saves the camera's JPEG instead. Null = the shot fails. */
         onOutOfMemory: (suspend (ImageProxy) -> Unit)? = null,
@@ -3110,6 +3346,8 @@ class CameraXProvider(
         val mirror = currentPrefs.mirrorSelfies && isFrontCamera
         silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureStarted() = onTaken()
+
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
                 scope.launch(Dispatchers.Default) {
@@ -3156,7 +3394,7 @@ class CameraXProvider(
         })
     }
 
-    private fun capturePortrait(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    private fun capturePortrait(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
@@ -3251,7 +3489,7 @@ class CameraXProvider(
             withContext(Dispatchers.Main) {
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
-        }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
+        }, onError = onError, onTaken = onTaken, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
             saveUnprocessed(image, MediaKind.PORTRAIT, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
         })
     }
@@ -3328,7 +3566,7 @@ class CameraXProvider(
         return PointF(if (mirror) 1f - r.left else r.left, r.top)
     }
 
-    private fun captureBinnedPhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    private fun captureBinnedPhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         val capture = imageCapture ?: run {
             setShutterDone()
             onError(IllegalStateException("Camera not ready"))
@@ -3345,6 +3583,8 @@ class CameraXProvider(
 
         silencer.begin(CaptureSilencer.Capture.PHOTO)
         capture.takePicture(mainExecutor, object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureStarted() = onTaken()
+
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
                 scope.launch(Dispatchers.Default) {
@@ -3594,6 +3834,10 @@ class CameraXProvider(
         /** The stabilization for a new zoom is picked once the zoom has rested this long. */
         private const val ZOOM_REST_MS = 300L
         const val TAG = "CameraXProvider"
+        // [capturePhotoOnceReady]: for the viewfinder's frames, then for its exposure.
+        const val RESTORE_TIMEOUT_MS = 5000L
+        const val EXPOSURE_TIMEOUT_MS = 1500L
+        const val READY_POLL_MS = 50L
         // Tap-to-focus region as a fraction of the frame: small enough to pick a subject
         // (not the background behind it), big enough to hold some texture.
         const val TAP_METERING_SIZE = 0.1f
@@ -3601,6 +3845,7 @@ class CameraXProvider(
         const val AE_SETTLED_FRAMES = 4
         /** Long-press lock: exposure is frozen after this long even if AE never reports converged. */
         const val AE_SETTLE_TIMEOUT_MS = 1500L
+        const val FOCUS_LIGHT_TICK_MS = 50L
         /** [logPortraitLens]: at most one line per this long. */
         const val LENS_LOG_MIN_MS = 100L
         /** [withSetShutter] shoots after two shutter times plus this, even if the switch is unconfirmed. */

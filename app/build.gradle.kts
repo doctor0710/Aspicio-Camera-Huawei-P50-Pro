@@ -21,7 +21,7 @@ android {
         minSdk = 31
         targetSdk = 35
         versionCode = abiFilter?.let { baseVersionCode * 10 + abiVersionOffsets.getValue(it) } ?: baseVersionCode
-        versionName = "1.7.1"
+        versionName = "1.8.0"
 
         abiFilter?.let { ndk { abiFilters += it } }
         // The release without the ABI digit (WhatsNew.baseOf; checked by WhatsNewTest).

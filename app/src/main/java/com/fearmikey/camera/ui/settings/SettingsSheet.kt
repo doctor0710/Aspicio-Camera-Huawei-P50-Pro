@@ -56,7 +56,6 @@ fun SettingsSheet(
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
-    onRecordAudioToggle: (Boolean) -> Unit,
     onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
@@ -64,6 +63,7 @@ fun SettingsSheet(
     onFullSettingsClick: () -> Unit,
     /** Video resolutions the open camera offers 60 fps at; null = unknown. */
     fps60Resolutions: Set<VideoResolution>? = null,
+    videoResolutions: Set<VideoResolution>? = null,
 ) {
     // Always dark, like the rest of the camera screen (accent still follows Material You).
     ViewfinderTheme {
@@ -82,9 +82,9 @@ fun SettingsSheet(
             userPreferences, modeCaps,
             onAspectRatioChange, onTimerChange, onLightModeChange, onMacroFocusChange, onZoomEnhanceToggle,
             onResolutionChange, onSaveModeChange, onVideoResolutionChange, onVideoStabilizationChange,
-            onVideoFrameRateChange, onHdrToggle, onRecordAudioToggle, onMicLevelChange,
+            onVideoFrameRateChange, onHdrToggle, onMicLevelChange,
             onGridModeChange, onLevelerToggle, onLocationTaggingToggle,
-            onFullSettingsClick, fps60Resolutions,
+            onFullSettingsClick, fps60Resolutions, videoResolutions,
         )
     }
     }
@@ -105,13 +105,13 @@ fun SettingsSheetContent(
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
-    onRecordAudioToggle: (Boolean) -> Unit,
     onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
     onFullSettingsClick: () -> Unit,
     fps60Resolutions: Set<VideoResolution>? = null,
+    videoResolutions: Set<VideoResolution>? = null,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     Column(
@@ -158,7 +158,7 @@ fun SettingsSheetContent(
                     onVideoResolutionChange = onVideoResolutionChange,
                     onVideoStabilizationChange = onVideoStabilizationChange,
                     onVideoFrameRateChange = onVideoFrameRateChange,
-                    fps60Resolutions = fps60Resolutions,
+                    fps60Resolutions = fps60Resolutions, videoResolutions = videoResolutions,
                 )
                 MoreSettings(
                     userPreferences = userPreferences,
@@ -166,7 +166,6 @@ fun SettingsSheetContent(
                     onResolutionChange = onResolutionChange,
                     onSaveModeChange = onSaveModeChange,
                     onHdrToggle = onHdrToggle,
-                    onRecordAudioToggle = onRecordAudioToggle,
                     onMicLevelChange = onMicLevelChange,
                     onGridModeChange = onGridModeChange,
                     onLevelerToggle = onLevelerToggle,
@@ -190,7 +189,6 @@ fun SettingsSheetContent(
                 onResolutionChange = onResolutionChange,
                 onSaveModeChange = onSaveModeChange,
                 onHdrToggle = onHdrToggle,
-                onRecordAudioToggle = onRecordAudioToggle,
                 onMicLevelChange = onMicLevelChange,
                 onGridModeChange = onGridModeChange,
                 onLevelerToggle = onLevelerToggle,
@@ -203,7 +201,7 @@ fun SettingsSheetContent(
                 onVideoResolutionChange = onVideoResolutionChange,
                 onVideoStabilizationChange = onVideoStabilizationChange,
                 onVideoFrameRateChange = onVideoFrameRateChange,
-                fps60Resolutions = fps60Resolutions,
+                fps60Resolutions = fps60Resolutions, videoResolutions = videoResolutions,
             )
             else -> PhotoSettings(
                 userPreferences = userPreferences,
@@ -269,7 +267,11 @@ fun PhotoSettings(
             SettingRowWithIcons(
                 label = "Flash",
                 value = lightMode.label,
-                caption = if (lightMode == LightMode.AUTO_NIGHT_SIGHT) "No flash, Night shot when it's dark" else null,
+                caption = when (lightMode) {
+                    LightMode.AUTO_NIGHT_SIGHT -> "No flash, Night shot when it's dark"
+                    LightMode.TORCH -> "The light stays on"
+                    else -> null
+                },
                 currentValue = lightMode,
                 options = modeCaps.lightModes,
                 onOptionSelected = onLightModeChange,
@@ -280,6 +282,7 @@ fun PhotoSettings(
                         LightMode.AUTO_NIGHT_SIGHT -> Icons.Default.NightsStay
                         LightMode.AUTO_FLASH -> Icons.Default.FlashAuto
                         LightMode.FLASH -> Icons.Default.FlashOn
+                        LightMode.TORCH -> Icons.Default.FlashlightOn
                     }
                     OptionIcon(icon, tint)
                 }
@@ -323,16 +326,24 @@ fun PhotoSettings(
                 AspectRatio.RATIO_4_3 -> "Full image (4:3)"
                 AspectRatio.RATIO_16_9 -> "Wide (16:9)"
                 AspectRatio.RATIO_FULL -> "Full screen"
+                AspectRatio.RATIO_1_1 -> "Square (1:1)"
             },
             currentValue = userPreferences.aspectRatio,
             options = AspectRatio.entries,
             onOptionSelected = onAspectRatioChange,
-            optionDescription = { if (it == AspectRatio.RATIO_FULL) "Full screen" else it.value },
+            optionDescription = {
+                when (it) {
+                    AspectRatio.RATIO_FULL -> "Full screen"
+                    AspectRatio.RATIO_1_1 -> "Square (1:1)"
+                    else -> it.value
+                }
+            },
             iconProvider = { ratio, tint, _ ->
                 when (ratio) {
                     AspectRatio.RATIO_4_3 -> RatioGlyph(16.dp, 21.dp, tint)
                     AspectRatio.RATIO_16_9 -> RatioGlyph(12.dp, 21.dp, tint)
                     AspectRatio.RATIO_FULL -> OptionIcon(Icons.Default.CropFree, tint)
+                    AspectRatio.RATIO_1_1 -> RatioGlyph(18.dp, 18.dp, tint)
                 }
             }
         )
@@ -364,6 +375,7 @@ fun VideoSettings(
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     fps60Resolutions: Set<VideoResolution>? = null,
+    videoResolutions: Set<VideoResolution>? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
         if (modeCaps.effectiveLightMode != null) {
@@ -377,18 +389,20 @@ fun VideoSettings(
             )
         }
         if (modeCaps.showsVideoQualitySettings) {
+            val resolution = VideoStreamPolicy.recordedResolution(videoResolutions, userPreferences.videoResolution)
             SettingRowWithIcons(
                 label = "Resolution",
-                value = if (userPreferences.videoResolution == VideoResolution.RES_4K) "4K (Ultra HD)" else "1080p (Full HD)",
-                currentValue = userPreferences.videoResolution,
-                options = VideoResolution.entries,
+                value = if (resolution == VideoResolution.RES_4K) "4K (Ultra HD)" else "1080p (Full HD)",
+                caption = if (videoResolutions != null && VideoResolution.RES_4K !in videoResolutions) "This camera doesn't offer 4K" else null,
+                currentValue = resolution,
+                options = VideoResolution.entries.filter { videoResolutions == null || it in videoResolutions },
                 onOptionSelected = onVideoResolutionChange,
                 optionDescription = { it.value },
                 iconProvider = { res, tint, container ->
                     TextBadge(listOf(if (res == VideoResolution.RES_4K) "4K" else "FHD"), color = tint, contentColor = container)
                 }
             )
-            val offers60 = VideoStreamPolicy.offers60(fps60Resolutions, userPreferences.videoResolution)
+            val offers60 = VideoStreamPolicy.offers60(fps60Resolutions, resolution)
             val shownRate = VideoStreamPolicy.shownFrameRate(userPreferences.videoFrameRate, offers60)
             SettingRowWithIcons(
                 label = "Frame rate",
@@ -436,22 +450,12 @@ fun MoreSettings(
     onResolutionChange: (ResolutionMode) -> Unit,
     onSaveModeChange: (ImageSaveMode) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
-    onRecordAudioToggle: (Boolean) -> Unit,
     onMicLevelChange: (Int) -> Unit,
     onGridModeChange: (GridMode) -> Unit,
     onLevelerToggle: () -> Unit,
     onLocationTaggingToggle: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-        if (modeCaps.showsVideoQualitySettings) {
-            ToggleIconRow(
-                label = "Record audio",
-                checked = userPreferences.recordAudio,
-                offIcon = Icons.Default.MicOff,
-                onIcon = Icons.Default.Mic,
-                onCheckedChange = onRecordAudioToggle,
-            )
-        }
         if (modeCaps.showsMicLevel) {
             MicLevelRow(userPreferences.micLevelDb, applies = modeCaps.micLevelApplies, onChange = onMicLevelChange)
         }
@@ -492,7 +496,8 @@ fun MoreSettings(
                     userPreferences.limits.hdr == FeatureLevel.OFF -> "Needs more memory than this phone has"
                     !userPreferences.hdrPhoto -> null
                     userPreferences.saveMode == ImageSaveMode.RAW_JPEG -> "Not used with RAW + JPEG"
-                    modeCaps.hdrPausedByFlash -> "Not used while the flash is on"
+                    modeCaps.hdrPausedByFlash ->
+                        if (modeCaps.torchOn) "Not used while the torch is on" else "Not used while the flash is on"
                     userPreferences.limits.hdr == FeatureLevel.LIGHT -> "4 MP photos, to save memory"
                     else -> null
                 },
@@ -675,7 +680,7 @@ private fun OptionIcon(icon: ImageVector, tint: Color) {
     Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
 }
 
-/** Outlined frame with the photo's shape (4:3 / 16:9 in portrait). */
+/** Outlined frame with the photo's shape (4:3 / 16:9 in portrait, or square). */
 @Composable
 private fun RatioGlyph(width: Dp, height: Dp, tint: Color) {
     Box(Modifier.size(width, height).border(2.dp, tint, RoundedCornerShape(3.dp)))
@@ -689,7 +694,7 @@ private fun PhotoSettingsSheetPreview() {
             val prefs = UserPreferences(timer = TimerMode.SEC_3, lightMode = LightMode.AUTO_NIGHT_SIGHT)
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.PHOTO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }
@@ -704,7 +709,7 @@ private fun MoreSettingsPreview() {
             Box(Modifier.padding(16.dp)) {
                 MoreSettings(
                     prefs, ModeCapabilities.forMode(CameraMode.PHOTO, isFrontCamera = false, prefs),
-                    {}, {}, {}, {}, {}, {}, {}, {},
+                    {}, {}, {}, {}, {}, {}, {},
                 )
             }
         }
@@ -719,7 +724,7 @@ private fun SlowMotionSettingsSheetPreview() {
             val prefs = UserPreferences()
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.SLOW_MO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }
@@ -733,7 +738,7 @@ private fun VideoSettingsSheetPreview() {
             val prefs = UserPreferences()
             SettingsSheetContent(
                 prefs, ModeCapabilities.forMode(CameraMode.VIDEO, isFrontCamera = false, prefs),
-                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+                {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
             )
         }
     }

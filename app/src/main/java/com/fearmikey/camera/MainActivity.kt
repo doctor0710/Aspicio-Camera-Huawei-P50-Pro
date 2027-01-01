@@ -136,6 +136,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Cached
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Pause
@@ -148,6 +149,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
+import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.data.repository.MediaRepository
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.ui.settings.SettingsSheet
@@ -613,11 +615,10 @@ fun CameraScreen(
                 onViewfinderStalled = { viewModel.restartViewfinder() },
                 deliveredFrames = viewModel::deliveredFrames,
                 cameraBusy = uiState.isRecording || uiState.isProcessing || uiState.isPanoramaCapturing || uiState.astroSession != null,
-                // In the video modes the frame takes the video's shape when the stream does; a 4:3 one
-                // would hide the ends of what is recorded.
-                aspectRatio = uiState.userPreferences.aspectRatio.let {
-                    if (it == DomainAspectRatio.RATIO_4_3 && wideVideoViewfinder) DomainAspectRatio.RATIO_16_9 else it
-                },
+                // In the video modes the frame takes the video's shape when the stream does.
+                aspectRatio = VideoStreamPolicy.viewfinderFrame(
+                    uiState.currentMode, uiState.userPreferences.aspectRatio, wideVideoViewfinder,
+                ),
                 // The flow's value, not the Compose state: it is current even between frames, so
                 // several pinch events in one frame each build on the previous one.
                 zoomLevel = { viewModel.pinchZoomBase },
@@ -779,10 +780,11 @@ fun CameraScreen(
                     LightMode.AUTO_NIGHT_SIGHT -> Icons.Default.NightsStay
                     LightMode.AUTO_FLASH -> Icons.Default.FlashAuto
                     LightMode.FLASH -> Icons.Default.FlashOn
+                    LightMode.TORCH -> Icons.Default.FlashlightOn
                     LightMode.NONE, null -> Icons.Default.FlashOff
                 },
-                // Accent when the flash will fire, or Auto Night will take the next shot.
-                flashActive = lightMode == LightMode.FLASH || caps.autoNightActive,
+                // Accent when the flash will fire, the torch is on, or Auto Night will take the next shot.
+                flashActive = lightMode == LightMode.FLASH || caps.torchOn || caps.autoNightActive,
                 timerSeconds = if (caps.supportsTimer) prefs.timer.seconds else 0,
                 macroOn = prefs.macroFocus == com.fearmikey.camera.domain.model.MacroMode.ON && caps.showsMacro,
                 onResolutionClick = {
@@ -803,10 +805,11 @@ fun CameraScreen(
                 },
                 isScanningImage = uiState.isScanningImage,
                 videoResolutionLabel = if (caps.showsVideoQualitySettings) {
-                    if (prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_4K) "4K" else "FHD"
+                    if (com.fearmikey.camera.domain.model.VideoStreamPolicy.recordedResolution(uiState.capabilities?.videoResolutions, prefs.videoResolution) == com.fearmikey.camera.domain.model.VideoResolution.RES_4K) "4K" else "FHD"
                 } else null,
                 onVideoResolutionClick = {
-                    viewModel.updateVideoResolution(
+                    // Nothing to switch on a camera without 4K; the setting stays for the others.
+                    if (uiState.capabilities?.videoResolutions?.contains(com.fearmikey.camera.domain.model.VideoResolution.RES_4K) != false) viewModel.updateVideoResolution(
                         if (prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_4K)
                             com.fearmikey.camera.domain.model.VideoResolution.RES_1080P
                         else com.fearmikey.camera.domain.model.VideoResolution.RES_4K
@@ -1028,8 +1031,8 @@ fun CameraScreen(
                     onVideoStabilizationChange = { viewModel.updateVideoStabilization(it) },
                     onVideoFrameRateChange = { viewModel.updateVideoFrameRate(it) },
                     fps60Resolutions = uiState.capabilities?.fps60Resolutions,
+                    videoResolutions = uiState.capabilities?.videoResolutions,
                     onHdrToggle = { viewModel.updateHdrPhoto(it) },
-                    onRecordAudioToggle = { viewModel.updateRecordAudio(it) },
                     onMicLevelChange = { viewModel.updateMicLevel(it) },
                     onGridModeChange = { viewModel.updateGridMode(it) },
                     onLevelerToggle = { viewModel.toggleLeveler() },
@@ -1474,6 +1477,7 @@ fun CameraPreview(
             DomainAspectRatio.RATIO_4_3 -> 3f / 4f
             DomainAspectRatio.RATIO_16_9 -> 9f / 16f
             DomainAspectRatio.RATIO_FULL -> 0f 
+            DomainAspectRatio.RATIO_1_1 -> 1f
         }
     }
 

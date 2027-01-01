@@ -84,4 +84,8 @@ data class CameraHardwareCapabilities(
     val supportsManualSensor: Boolean = false,
     /** Video resolutions this camera offers 60 fps at; null = unknown. */
     val fps60Resolutions: Set<VideoResolution>? = null,
+    /** Video resolutions this camera records; null = unknown. */
+    val videoResolutions: Set<VideoResolution>? = null,
+    /** The camera has a light that can stay on (torch). */
+    val hasFlashUnit: Boolean = false,
 )
