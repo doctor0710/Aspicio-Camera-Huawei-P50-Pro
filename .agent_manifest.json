@@ -1,8 +1,8 @@
 {
   "manifest_meta": {
     "purpose": "Code map for AI agents. Consult before editing; update in the same change whenever files, features, data flows, modes, preferences, assets, native code, or build config change (see AGENTS.md).",
-    "last_updated": "2027-01-01 (Hidden-lens flash/Torch fix + plain-still v2 in-place capture + hidden-lens video session-only recording and live manual controls during recording, with in-place reuse gated on a configured session and Slow Motion's dial hidden while recording; Release 1.8.1: merged upstream/master v1.8.0 + Torch/Focus light; hidden lenses (P50 Pro) retained)",
-    "app_version": "1.8.1 (versionCode 27; per-ABI builds use 27*10+n; release tag v1.8.1)"
+    "last_updated": "2027-01-01 (Release 1.8.2: hidden-lens flash/Torch fix + plain-still v2 in-place capture + hidden-lens video session-only recording and live manual controls during recording, with in-place reuse gated on a configured session and Slow Motion's dial hidden while recording; Release 1.8.1: merged upstream/master v1.8.0 + Torch/Focus light; hidden lenses (P50 Pro) retained)",
+    "app_version": "1.8.2 (versionCode 28; per-ABI builds use 28*10+n; release tag v1.8.2)"
   },
   "project": {
     "name": "Camera",

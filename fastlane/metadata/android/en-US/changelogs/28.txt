@@ -1,0 +1,2 @@
+• Hidden lenses: plain photos stay on the live preview (no reopen), and flash and Torch now work.
+• Hidden lenses: video no longer reinitializes the camera, and manual controls work while recording.

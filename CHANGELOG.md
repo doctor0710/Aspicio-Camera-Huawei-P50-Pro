@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.2] - 2027-01-01
+
+### Improved
+
+- Hidden lenses (Huawei P50 Pro): plain photos now stay on the live preview, so a shutter press no longer closes and reopens the camera, and the photo uses the viewfinder's exposure and focus as they were. Flash and Torch now work on hidden lenses too: Torch stays on in the viewfinder, and Flash On/Auto fire on the photo.
+- Hidden lenses: starting and stopping a video no longer reinitializes the camera; the preview comes back on the same device. Manual controls (ISO, shutter, focus, white balance and brightness) can now be changed while recording, and take effect at once.
+
 ## [1.8.1] - 2027-01-01
 
 ### Added
