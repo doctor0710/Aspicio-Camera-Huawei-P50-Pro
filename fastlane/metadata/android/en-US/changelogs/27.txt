@@ -1,0 +1,4 @@
+• Torch and focus light; hidden lenses (Huawei P50 Pro) work with preview, photos and video
+• 60 fps video, Square (1:1) photos, AV1 and Opus, external mics, SD card and per-mode folders
+• Manual controls: full sensor shutter range; real shutter up to 1 s in Photo, at any speed in Video
+• Fixed: flash returning on resume, timer light, tap-to-focus recovery

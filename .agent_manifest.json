@@ -1,8 +1,8 @@
 {
   "manifest_meta": {
     "purpose": "Code map for AI agents. Consult before editing; update in the same change whenever files, features, data flows, modes, preferences, assets, native code, or build config change (see AGENTS.md).",
-    "last_updated": "2026-12-31 (merged upstream/master: v1.8.0 + Torch/Focus light; hidden lenses (P50 Pro) retained on top)",
-    "app_version": "1.8.0 (versionCode 26; per-ABI builds use 26*10+n; upstream release tag v1.8.0; fork v1.7.1 superseded, not yet re-released)"
+    "last_updated": "2027-01-01 (Release 1.8.1: merged upstream/master v1.8.0 + Torch/Focus light; hidden lenses (P50 Pro) retained)",
+    "app_version": "1.8.1 (versionCode 27; per-ABI builds use 27*10+n; release tag v1.8.1)"
   },
   "project": {
     "name": "Camera",
