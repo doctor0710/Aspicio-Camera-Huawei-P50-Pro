@@ -100,8 +100,8 @@ class HybridCaptureEngine(
     }
 
     override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
-        // Hidden lenses: no CameraX at all — close the preview, shoot through Camera2,
-        // then restart the hidden preview (brief blink, Phase 3 v1).
+        // Hidden lenses: no CameraX at all. Plain stills stay on the live preview session
+        // (v2, no close/reopen); stacks and fallbacks still take the device and restore after.
         if (hiddenLensActive) {
             // Same routing as the CameraX path below: Auto Night from sceneIsDark, and the
             // underwater fallback (decided by Camera2 here, since CameraX is unbound).
@@ -116,11 +116,13 @@ class HybridCaptureEngine(
                 manualExposure = isProMode && proConfig.hasManualExposure,
             )
             if (pipeline == CapturePipeline.NIGHT || pipeline == CapturePipeline.LONG_EXPOSURE) onTaken()
-            camera2Provider.stopHiddenPreview()
-            camera2Provider.capturePhoto(
+            // capturePhoto stops the preview itself when it needs the device, and reports
+            // whether the shot stayed in place on the live session (read at callback time).
+            var inPlace = false
+            inPlace = camera2Provider.capturePhoto(
                 sceneIsDark,
-                { uri -> onMain { restorePreview(); saved(uri) } },
-                { error -> onMain { restorePreview(); onError(error) } },
+                { uri -> onMain { if (!inPlace) restorePreview(); saved(uri) } },
+                { error -> onMain { if (!inPlace) restorePreview(); onError(error) } },
                 onTaken = { onMain(onTaken) },
             )
             return
@@ -470,6 +472,8 @@ class HybridCaptureEngine(
 
     override fun setTorchEnabled(enabled: Boolean) {
         cameraXProvider.setTorchEnabled(enabled)
+        // Hidden lenses have no CameraX: Camera2 keeps the light on in its preview/stills.
+        camera2Provider.setTorchEnabled(enabled)
     }
 
     override fun playShutterSound() = cameraXProvider.playShutterSound()

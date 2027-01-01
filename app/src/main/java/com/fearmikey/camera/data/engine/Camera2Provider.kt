@@ -170,6 +170,16 @@ class Camera2Provider(
     private var hiddenPreviewSurface: Surface? = null
     private var hiddenPreviewCamera: CameraDevice? = null
     private var hiddenPreviewToken = 0
+    /** Flash for hidden-lens stills (setFlashMode); Torch is tracked separately (setTorchEnabled). */
+    private var currentFlashMode: FlashMode = FlashMode.OFF
+    @Volatile private var torchOn: Boolean = false
+    /** Still readers baked into the hidden preview session (v2): one capture, no reopen. */
+    private var hiddenJpegReader: ImageReader? = null
+    private var hiddenRawReader: ImageReader? = null
+    private var hiddenJpegSize: Size? = null
+    private var hiddenRawSize: Size? = null
+    private var hiddenStillP3: Boolean = false
+    @Volatile private var hiddenStillBusy: Boolean = false
     /** Hidden ids whose openCamera() failed this session: never retry aggressively. */
     private val failedHiddenIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var cameraReadyListener: (() -> Unit)? = null
@@ -279,8 +289,19 @@ class Camera2Provider(
         hiddenPreviewSurface?.release()
         hiddenPreviewSurface = null
         hiddenPreviewCamera = null
+        closeHiddenStillReaders()
         cameraDevice?.close()
         cameraDevice = null
+    }
+
+    private fun closeHiddenStillReaders() {
+        try { hiddenJpegReader?.close() } catch (_: Exception) {}
+        hiddenJpegReader = null
+        try { hiddenRawReader?.close() } catch (_: Exception) {}
+        hiddenRawReader = null
+        hiddenJpegSize = null
+        hiddenRawSize = null
+        hiddenStillP3 = false
     }
 
     override fun bindToLifecycle(
@@ -321,6 +342,57 @@ class Camera2Provider(
 
     private fun isHiddenSelector(selector: CameraSelector): Boolean = LensSelectors.isHidden(selector)
 
+    /** The repeating hidden-lens preview request: continuous AF, common settings, manual preview, Torch. */
+    private fun hiddenPreviewRequest(
+        camera: CameraDevice,
+        surface: Surface,
+        chars: CameraCharacteristics,
+    ) = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+        addTarget(surface)
+        set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        applyCommon(this)
+        applyPhotoStabilization(this, chars)
+        applyManualPreview(this, chars)
+        // Torch stays on in the viewfinder (CameraX's enableTorch equivalent; flash modes
+        // only fire on a still, never in a preview request).
+        if (torchOn && chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true) {
+            set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+        }
+    }.build()
+
+    /**
+     * Flash for a hidden-lens still. Camera2 has no ON/AUTO flash constants: "On" is
+     * FLASH_MODE_SINGLE (with AE ON_ALWAYS_FLASH) and "Auto" is AE ON_AUTO_FLASH, both
+     * overriding FLASH_MODE; manual exposure keeps AE off, so there "Auto" fires like "On".
+     */
+    private fun applyHiddenFlash(builder: CaptureRequest.Builder, chars: CameraCharacteristics) {
+        if (chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] != true) return
+        val manual = isProMode && currentProConfig.hasManualExposure
+        when {
+            torchOn -> {
+                if (!manual) builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON
+                builder[CaptureRequest.FLASH_MODE] = CaptureRequest.FLASH_MODE_TORCH
+            }
+            currentFlashMode == FlashMode.ON -> {
+                if (!manual) builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                builder[CaptureRequest.FLASH_MODE] = CaptureRequest.FLASH_MODE_SINGLE
+            }
+            currentFlashMode == FlashMode.AUTO -> {
+                if (manual) {
+                    builder[CaptureRequest.FLASH_MODE] = CaptureRequest.FLASH_MODE_SINGLE
+                } else {
+                    builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH
+                    builder[CaptureRequest.FLASH_MODE] = CaptureRequest.FLASH_MODE_OFF
+                }
+            }
+            else -> {
+                if (!manual) builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON
+                builder[CaptureRequest.FLASH_MODE] = CaptureRequest.FLASH_MODE_OFF
+            }
+        }
+    }
+
     /**
      * Preview session for a hidden lens on the RecordingPreview TextureView (like a Camera2
      * recording: CameraX is not bound, so its PreviewView stops). The UI shows that view for
@@ -357,26 +429,41 @@ class Camera2Provider(
                     val surface = attachRecordingPreview(size, chars)?.also { hiddenPreviewSurface = it }
                         ?: return@openCamera
                     hiddenPreviewCamera = camera
-                    createSession(camera, listOf(surface), onConfigured = { session ->
+                    // Still readers baked into the preview session (v2): a shutter press is one
+                    // capture on this device, with the preview's AE/AF state. If the stream
+                    // combination fails, onFailed below falls back to the close/reopen path.
+                    val jpegSize = pickSize(chars, ImageFormat.JPEG, Long.MAX_VALUE, preferExact = true)
+                    val wantRaw = currentPrefs.saveMode == ImageSaveMode.RAW_JPEG && supportsRaw(chars)
+                    val rawSize = if (wantRaw) pickSize(chars, ImageFormat.RAW_SENSOR, Long.MAX_VALUE, aspect = null) else null
+                    val p3 = displayP3For(
+                        chars, CapturePipeline.RAW_STILL,
+                        listOfNotNull(PhotoColor.FORMAT_PRIVATE, PhotoColor.FORMAT_JPEG, rawSize?.let { PhotoColor.FORMAT_RAW_SENSOR }),
+                    )
+                    val jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 1)
+                    val rawReader = rawSize?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 1) }
+                    hiddenJpegReader = jpegReader
+                    hiddenRawReader = rawReader
+                    hiddenJpegSize = jpegSize
+                    hiddenRawSize = rawSize
+                    hiddenStillP3 = p3
+                    createSession(
+                        camera,
+                        listOfNotNull(surface, jpegReader.surface, rawReader?.surface),
+                        displayP3 = p3,
+                        onConfigured = { session ->
                         if (token != hiddenPreviewToken) return@createSession
                         try {
-                            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                addTarget(surface)
-                                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                                applyCommon(this)
-                                applyPhotoStabilization(this, chars)
-                                applyManualPreview(this, chars)
-                            }.build()
-                            session.setRepeatingRequest(request, null, backgroundHandler)
+                            session.setRepeatingRequest(hiddenPreviewRequest(camera, surface, chars), null, backgroundHandler)
                             Log.i(TAG, "Hidden lens $id preview started (${size.width}x${size.height})")
                             ContextCompat.getMainExecutor(context).execute { cameraReadyListener?.invoke() }
                         } catch (e: Exception) {
                             Log.w(TAG, "Hidden lens $id preview request failed", e)
+                            closeHiddenStillReaders()
                             failedHiddenIds.add(id)
                         }
                     }, onFailed = {
                         Log.w(TAG, "Hidden lens $id preview session failed")
+                        closeHiddenStillReaders()
                         failedHiddenIds.add(id)
                     })
                 } catch (e: Exception) {
@@ -458,16 +545,164 @@ class Camera2Provider(
      * Standalone entry point (HybridCaptureEngine calls [capture] with the pipeline it routed,
      * including Auto Night). Routes with [ModeCapabilities.pipelineFor] like the router does.
      */
-    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) =
+    override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
         capturePhoto(sceneIsDark = false, onSuccess, onError, onTaken)
+    }
 
-    /** Same as [capturePhoto] but with the router's [sceneIsDark], so Auto Night fires on hidden lenses too. */
-    fun capturePhoto(sceneIsDark: Boolean, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit = {}) {
+    /** Same as [capturePhoto] but with the router's [sceneIsDark], so Auto Night fires on hidden lenses too.
+     * Returns true when the shot was taken in place on the live hidden preview session (v2), so
+     * the caller must not restart the preview; false when the close/reopen path was used. */
+    fun capturePhoto(sceneIsDark: Boolean, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit = {}): Boolean {
         val pipeline = ModeCapabilities.pipelineFor(
             currentMode, isFrontCamera, currentPrefs, sceneIsDark,
             manualExposure = isProMode && currentProConfig.hasManualExposure,
         )
+        // Plain stills on a hidden lens stay on the live preview session (v2): no close,
+        // no reopen, no warm-up — the preview's AE/AF state is the shot's.
+        if (!pipeline.usesCamera2 && isHiddenSelector(currentCameraSelector) &&
+            captureHiddenStill(onSuccess, onError, onTaken)) {
+            return true
+        }
+        // Night/HDR/stacks (and any hidden still the live session can't take) take the device.
+        if (isHiddenSelector(currentCameraSelector)) stopHiddenPreview()
         capture(if (pipeline.usesCamera2) pipeline else CapturePipeline.RAW_STILL, onSuccess, onError, onTaken)
+        return false
+    }
+
+    /**
+     * One hidden-lens still on the live preview session (v2): [TEMPLATE_STILL_CAPTURE] into the
+     * session's persistent JPEG/RAW readers, with the preview's AE/AF (no warm-up). Returns
+     * false when the session/readers aren't ready for the current prefs (saveMode/aspect),
+     * so the caller falls back to [captureStill]'s close/reopen path. The device stays open;
+     * the repeating preview is re-sent once the shot is done.
+     */
+    private fun captureHiddenStill(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit): Boolean {
+        val camera = hiddenPreviewCamera ?: return false
+        val session = captureSession ?: return false
+        val jpegReader = hiddenJpegReader ?: return false
+        val jpegSize = hiddenJpegSize ?: return false
+        if (hiddenStillBusy) return false
+        val chars = characteristics(camera)
+        val wantRaw = currentPrefs.saveMode == ImageSaveMode.RAW_JPEG && supportsRaw(chars)
+        val rawReader = hiddenRawReader
+        if (wantRaw != (rawReader != null)) return false
+        if (pickSize(chars, ImageFormat.JPEG, Long.MAX_VALUE, preferExact = true) != jpegSize) return false
+        hiddenStillBusy = true
+        val rawSize = hiddenRawSize
+        val location = locationProvider()
+        val tap = tapMetering(chars)
+        val p3 = hiddenStillP3
+
+        var jpegUri: String? = null
+        var rawImage: Image? = null
+        var rawResult: TotalCaptureResult? = null
+        var rawDone = rawReader == null
+        var rawDeadline: Runnable? = null
+        val done = AtomicBoolean(false)
+        val finishOk: (String) -> Unit = { uri ->
+            if (done.compareAndSet(false, true)) {
+                hiddenStillBusy = false
+                resendHiddenPreviewRequest()
+                onSuccess(uri)
+            }
+        }
+        val finishErr: (Exception) -> Unit = { e ->
+            if (done.compareAndSet(false, true)) {
+                hiddenStillBusy = false
+                resendHiddenPreviewRequest()
+                onError(e)
+            }
+        }
+        // Runs on the background handler thread only.
+        val maybeFinish: () -> Unit = {
+            if (!done.get()) {
+                val img = rawImage
+                val res = rawResult
+                if (!rawDone && img != null && res != null) {
+                    saveDng(chars, img, res, rotation = outputRotation(chars), location = location)
+                    rawDone = true
+                }
+                val uri = jpegUri
+                if (rawDone && uri != null) finishOk(uri)
+            }
+        }
+        jpegReader.setOnImageAvailableListener({ r ->
+            val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
+            if (done.get()) { image.close(); return@setOnImageAvailableListener }
+            val camBytes = image.use { ByteArray(it.planes[0].buffer.remaining()).also { b -> it.planes[0].buffer.get(b) } }
+            val bytes = if (p3) ImageTags.ensureDisplayP3Profile(camBytes) else camBytes
+            val uri = try {
+                finishJpeg(bytes, jpegSize, chars, location)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to crop photo", e)
+                null
+            }
+            if (uri == null) {
+                finishErr(Exception("Failed to save photo"))
+                return@setOnImageAvailableListener
+            }
+            jpegUri = uri.toString()
+            maybeFinish()
+        }, backgroundHandler)
+        rawReader?.setOnImageAvailableListener({ r ->
+            if (done.get()) { r.acquireNextImage()?.close(); return@setOnImageAvailableListener }
+            rawImage = r.acquireNextImage()
+            maybeFinish()
+        }, backgroundHandler)
+        // Some cameras accept the request and never deliver the photo (RawFallback).
+        val zoom = currentZoomRatio
+        if (rawReader != null) rawDeadline = Runnable {
+            synchronized(rawFallback) { rawFallback.stalled(camera.id, zoom) }
+            val uri = jpegUri
+            Log.w(TAG, "RAW + JPEG: no ${if (uri != null) "RAW" else "photo"} from camera ${camera.id} at ${zoom}x, giving up on it")
+            if (uri != null) {
+                finishOk(uri)
+                rawSkippedListener?.invoke()
+            } else {
+                finishErr(RawPhotoFailed("The camera didn't deliver the RAW + JPEG photo"))
+            }
+        }
+        val issue: () -> Unit = {
+            if (hiddenPreviewCamera == camera && captureSession == session) {
+                try {
+                val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                    addTarget(jpegReader.surface)
+                    rawReader?.let { addTarget(it.surface) }
+                    applyCommon(this)
+                    applyPhotoStabilization(this, chars)
+                    set(CaptureRequest.JPEG_ORIENTATION, outputRotation(chars))
+                    set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                    location?.let { set(CaptureRequest.JPEG_GPS_LOCATION, it) }
+                    // Preview AE/AF, not a warm-up: keep a tap's metering/focus regions.
+                    tap?.let { applyTapMetering(this, chars, it) }
+                    lockedFocus(chars)?.let { applyLockedFocus(this, it) }
+                    applyProConfig(this)
+                    applyHiddenFlash(this, chars)
+                }.build()
+                session.capture(request, object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) = onTaken()
+                    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                        rawResult = result
+                        maybeFinish()
+                    }
+                    override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
+                        val rawFailed = rawReader != null && failure.reason == CaptureFailure.REASON_ERROR
+                        finishErr(if (rawFailed) RawPhotoFailed("Capture failed: ${failure.reason}") else Exception("Capture failed: ${failure.reason}"))
+                    }
+                }, backgroundHandler)
+                rawDeadline?.let {
+                    val shutterNs = currentProConfig.shutterSpeedNs.takeIf { isProMode }
+                    backgroundHandler?.postDelayed(it, RawFallback.waitMs(shutterNs))
+                }
+                } catch (e: Exception) {
+                    finishErr(e)
+                }
+            } else {
+                finishErr(Exception("Hidden preview session went away"))
+            }
+        }
+        backgroundHandler?.post(issue) ?: issue()
+        return true
     }
 
     /**
@@ -917,6 +1152,25 @@ class Camera2Provider(
             applyPhotoStabilization(this, chars)
             tap?.let { applyTapMetering(this, chars, it) }
             lockedFocus?.let { applyLockedFocus(this, it) }
+            // Hidden flash stills meter with the flash they will fire with (precapture), so
+            // the still's exposure is not guessed from an unlit scene.
+            if (isHiddenSelector(currentCameraSelector) &&
+                chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true) {
+                when {
+                    torchOn -> {
+                        set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                        set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                    }
+                    currentFlashMode == FlashMode.ON -> {
+                        set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+                        set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+                    }
+                    currentFlashMode == FlashMode.AUTO -> {
+                        set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                        set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                    }
+                }
+            }
         }
         var frames = 0
         val settling = AeSettling()
@@ -2499,6 +2753,9 @@ class Camera2Provider(
                         // Long-press lock: same lens position as the warm-up (manual focus still wins).
                         lockedFocus(chars)?.let { applyLockedFocus(this, it) }
                         applyProConfig(this)
+                        // Hidden lenses shoot every plain photo here (CameraX never fires the flash
+                        // for them); main-lens Camera2 stills keep their no-flash behaviour.
+                        if (isHiddenSelector(currentCameraSelector)) applyHiddenFlash(this, chars)
                     }.build()
                     session.capture(request, object : CameraCaptureSession.CaptureCallback() {
                         override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) = onTaken()
@@ -3368,6 +3625,11 @@ class Camera2Provider(
         // Applied to Camera2 bursts so Night/HDR respect the selected zoom.
         currentZoomRatio = ratio
         // A live hidden-lens preview re-sends its repeating request at the new zoom.
+        resendHiddenPreviewRequest()
+    }
+
+    /** Re-sends the live hidden-lens preview request (zoom, manual sliders, Torch). */
+    private fun resendHiddenPreviewRequest() {
         val camera = hiddenPreviewCamera
         val surface = hiddenPreviewSurface
         val session = captureSession
@@ -3375,15 +3637,10 @@ class Camera2Provider(
             backgroundHandler?.post {
                 if (hiddenPreviewCamera != camera || captureSession != session) return@post
                 runCatching {
-                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                        addTarget(surface)
-                        set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                        applyCommon(this)
-                        applyPhotoStabilization(this, characteristics(camera))
-                        applyManualPreview(this, characteristics(camera))
-                    }.build()
-                    session.setRepeatingRequest(request, null, backgroundHandler)
+                    session.setRepeatingRequest(
+                        hiddenPreviewRequest(camera, surface, characteristics(camera)),
+                        null, backgroundHandler,
+                    )
                 }
             }
         }
@@ -3435,8 +3692,16 @@ class Camera2Provider(
     override fun setViewfinderAspectRatio(widthOverHeight: Float) {
         if (widthOverHeight > 0f) viewfinderWOverH = widthOverHeight
     }
-    override fun setFlashMode(flashMode: FlashMode) {}
-    override fun setTorchEnabled(enabled: Boolean) {}
+    /** Remembered for hidden-lens stills (captureStill); previews never fire the flash. */
+    override fun setFlashMode(flashMode: FlashMode) {
+        currentFlashMode = flashMode
+    }
+
+    /** Hidden-lens preview/stills: the light stays on while Torch is picked. */
+    override fun setTorchEnabled(enabled: Boolean) {
+        torchOn = enabled
+        resendHiddenPreviewRequest()
+    }
     /** Only CameraX focuses with the light. */
     override fun endFocusLight(then: (Boolean) -> Unit) = then(true)
     override fun cancelFocusLight() {}
